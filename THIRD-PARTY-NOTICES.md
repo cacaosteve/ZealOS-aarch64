@@ -33,7 +33,7 @@ MIT licensing of original contributions does not remove those obligations.
   [Pi firmware project](https://github.com/pftf/RPi4) and the detailed
   [preview notices](docs/releases/third-party-notices.md).
 
-The [ARM64 preview release](https://github.com/cacaosteve/ZealOS-aarch64/releases/tag/v0.1.0-arm64-preview.1)
+The [ARM64 Preview 3 release](https://github.com/cacaosteve/ZealOS-aarch64/releases/tag/v0.1.0-arm64-preview.3)
 includes a source-and-notices archive with license texts and source snapshots.
 The source and licensing scope of third-party material remain subject to review;
 this file is a guide to included notices, not a blanket license for every file.

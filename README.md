@@ -2,11 +2,11 @@
 
 ## Download the ARM64 preview
 
-**[Download ZealOS ARM64 Preview 2](https://github.com/cacaosteve/ZealOS-aarch64/releases/tag/v0.1.0-arm64-preview.2)** — no build required.
+**[Download ZealOS ARM64 Preview 3](https://github.com/cacaosteve/ZealOS-aarch64/releases/tag/v0.1.0-arm64-preview.3)** — no build required.
 
-- **UTM on Apple Silicon:** [Download the installer ISO](https://github.com/cacaosteve/ZealOS-aarch64/releases/download/v0.1.0-arm64-preview.2/zealos-arm64-preview-2-utm.iso). Boot it in an ARM64 VM with a blank VirtIO disk.
-- **Raspberry Pi 4B:** [Download the microSD image](https://github.com/cacaosteve/ZealOS-aarch64/releases/download/v0.1.0-arm64-preview.2/zealos-arm64-preview-2-pi4b.img). Write it to a microSD card; writing erases the card.
-- **Checksums, source, and instructions:** see the [release page](https://github.com/cacaosteve/ZealOS-aarch64/releases/tag/v0.1.0-arm64-preview.2) and its **Assets** section.
+- **UTM on Apple Silicon.** Attach the ISO as a USB CD in an ARM64 VM with a blank 1 GiB VirtIO disk. [Download the installer ISO](https://github.com/cacaosteve/ZealOS-aarch64/releases/download/v0.1.0-arm64-preview.3/zealos-arm64-preview-3-utm.iso)
+- **Raspberry Pi 4B.** Write the image to a microSD card. This erases the card. The image passed host checks, and physical testing of this build is pending. [Download the microSD image](https://github.com/cacaosteve/ZealOS-aarch64/releases/download/v0.1.0-arm64-preview.3/zealos-arm64-preview-3-pi4b.img)
+- **Checksums, sources, and instructions** are in the release's **Assets** section. [Preview 3 release page](https://github.com/cacaosteve/ZealOS-aarch64/releases/tag/v0.1.0-arm64-preview.3)
 
 This is an experimental preview. Back up files you want to keep.
 

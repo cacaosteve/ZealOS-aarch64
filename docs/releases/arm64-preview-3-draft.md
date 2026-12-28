@@ -1,7 +1,8 @@
-# ZealOS ARM64 Preview 3 — release notes draft
+# ZealOS ARM64 Preview 3 — release verification
 
-> Draft only. The current test images were built from commit `7b66f8c`.
-> Preview 3 release assets have yet to be published.
+The published images were built from commit `7b66f8c`. See the
+[Preview 3 release notes](https://github.com/cacaosteve/ZealOS-aarch64/releases/tag/v0.1.0-arm64-preview.3)
+for downloads and setup instructions.
 
 ## Highlights
 
@@ -66,12 +67,8 @@
 
 ## Downloads and checksums
 
-No Preview 3 release assets are published yet. Once a clean reviewed candidate
-is authorized for publication, attach the UTM installer ISO and Pi 4B image to
-the GitHub Preview 3 release and publish matching SHA-256 checksums. The
-current local development artifact checksums are in
-[`preview-3-current-candidate-SHA256SUMS.txt`](../acceptance/preview-3-current-candidate-SHA256SUMS.txt)
-and must not be presented as checksums for a future release build.
+Use the release's [SHA256SUMS](https://github.com/cacaosteve/ZealOS-aarch64/releases/download/v0.1.0-arm64-preview.3/SHA256SUMS)
+to verify the ISO, Pi image, and source and notices archive.
 
 ## Hardware acceptance checklist
 
