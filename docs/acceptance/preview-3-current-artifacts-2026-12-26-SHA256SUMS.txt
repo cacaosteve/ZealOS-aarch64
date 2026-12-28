@@ -1,0 +1,2 @@
+7651d1fba436e43f45742ac32fdf658e99207929389aa0bd30fee788bc0ba4c8  zealos-aarch64-preview3-dev-2026-12-26-latest.iso
+f289577141b4e68025759202e2f889beca3a5e3269e19b541a8f1fa26932ca5b  zealos-pi4b-preview3-dev-2026-12-26-latest.img

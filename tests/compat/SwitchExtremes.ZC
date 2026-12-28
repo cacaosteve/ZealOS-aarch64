@@ -1,0 +1,63 @@
+I64 SwitchAtMaximum(I64 value)
+{
+    switch (value)
+    {
+        case 0x7FFFFFFFFFFFFFFE: return 1;
+        case 0x7FFFFFFFFFFFFFFF: return 2;
+        default: return 3;
+    }
+}
+I64 SwitchOnlyMaximum(I64 value)
+{
+    switch (value)
+    {
+        case 0x7FFFFFFFFFFFFFFF: return 9;
+        default: return 10;
+    }
+}
+I64 SwitchSignedExtremes(I64 value)
+{
+    switch (value)
+    {
+        case 0x8000000000000000: return 11;
+        case 0x7FFFFFFFFFFFFFFF: return 12;
+        default: return 13;
+    }
+}
+I64 SwitchRangeAtMaximum(I64 value)
+{
+    switch (value)
+    {
+        case 0x7FFFFFFFFFFFFFFE...0x7FFFFFFFFFFFFFFF: return 4;
+        default: return 5;
+    }
+}
+I64 SwitchImplicitAtMaximum(I64 value)
+{
+    switch (value)
+    {
+        case 0x7FFFFFFFFFFFFFFE: return 6;
+        case: return 7;
+        default: return 8;
+    }
+}
+I64 SwitchExtremesChecks()
+{
+    if (SwitchAtMaximum(0x7FFFFFFFFFFFFFFE) != 1 ||
+        SwitchAtMaximum(0x7FFFFFFFFFFFFFFF) != 2 ||
+        SwitchAtMaximum(0) != 3 ||
+        SwitchRangeAtMaximum(0x7FFFFFFFFFFFFFFF) != 4 ||
+        SwitchRangeAtMaximum(0) != 5 ||
+        SwitchImplicitAtMaximum(0x7FFFFFFFFFFFFFFF) != 7 ||
+        SwitchImplicitAtMaximum(0) != 8 ||
+        SwitchOnlyMaximum(0x7FFFFFFFFFFFFFFF) != 9 ||
+        SwitchOnlyMaximum(0) != 10 ||
+        SwitchSignedExtremes(0x8000000000000000) != 11 ||
+        SwitchSignedExtremes(0x7FFFFFFFFFFFFFFF) != 12 ||
+        SwitchSignedExtremes(0) != 13)
+        return 1;
+    if (ExePutS("I64 SwitchOverflow(I64 n){switch(n){case 0x7FFFFFFFFFFFFFFF: return 1; case: return 2;}} SwitchOverflow(0);") ||
+        ExePutS("40+2;") != 42)
+        return 2;
+    return 42;
+}

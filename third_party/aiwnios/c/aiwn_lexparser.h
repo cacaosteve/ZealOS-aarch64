@@ -63,10 +63,15 @@ typedef struct CLexer {
   /* ARM64 host bridge: current guest CCompCtrl flags. */
   int64_t *port_cc_flags;
   void (*port_sync)(struct CLexer *);
+  /* Trace compile-time and top-level statement execution when requested by
+   * the ARM64 host's opt-in startup diagnostics. */
+  void (*port_exec)(struct CLexer *, void *code);
   void (*port_warning)(struct CLexer *, const char *);
   void (*port_fun_complete)(struct CHashFun *);
   /* Convert nested source files to the host's document-aware input stream. */
   void (*port_include)(struct CLexer *, struct CLexFile *, int64_t);
+  /* Notify the ARM64 host after a nested source file has been fully lexed. */
+  void (*port_file_end)(struct CLexer *, struct CLexFile *);
   int64_t port_in_quotes;
   /* ARM64 command compilers may execute before lexing the next top-level statement. */
   int64_t port_statement_depth, port_defer_statement_lex, port_lex_pending;
@@ -186,6 +191,7 @@ typedef struct CCodeMisc {
 #define CMF_DEFINED    1 // Used with Labels to tell if already defined
 #define CMF_JMP_TABLE_TAINTED                                                  \
   2 // Used with jump tables to tell if we tained the floating point registers
+#define CMF_JMP_TABLE_SPARSE 4
   int32_t type, flags;
   // These are used for jump tables
   int64_t lo, hi;
@@ -212,6 +218,11 @@ typedef struct CCodeMisc {
   int64_t freg_alive_bmp;
   CCodeMiscRef *refs;
 } CCodeMisc;
+
+typedef struct CSparseSwitchEntry {
+  int64_t value;
+  CCodeMisc *label;
+} CSparseSwitchEntry;
 typedef struct CCmpCtrl {
   CLexer *lex;
 //

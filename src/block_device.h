@@ -20,6 +20,8 @@ struct zeal_block_backend {
     uint32_t source_a_sectors;
     uint64_t source_b_lba;
     uint32_t source_b_sectors;
+    uint64_t growth_journal_lba;   /* partition-relative reserved journal */
+    uint32_t growth_journal_sectors;
     int (*read_abs)(void *buf, uint64_t sector, uint32_t count);
     int (*write_abs)(const void *buf, uint64_t sector, uint32_t count);
     int (*flush)(void);
@@ -83,6 +85,20 @@ static int zbd_bind(const struct zeal_block_backend *backend) {
     } else if (backend->source_a_lba || backend->source_b_lba) {
         return 0;
     }
+    if (backend->growth_journal_sectors) {
+        if (backend->growth_journal_sectors != ZEAL_PI_GROWTH_JOURNAL_SECTORS ||
+            !zbd_range_inside(backend->growth_journal_lba,
+                              ZEAL_PI_GROWTH_RESERVED_SECTORS,
+                              backend->sectors) ||
+            backend->growth_journal_lba !=
+                backend->redsea_lba + backend->redsea_sectors ||
+            backend->growth_journal_lba +
+                ZEAL_PI_GROWTH_RESERVED_SECTORS > backend->source_a_lba ||
+            backend->growth_journal_lba > backend->source_a_lba)
+            return 0;
+    } else if (backend->growth_journal_lba) {
+        return 0;
+    }
     g_zbd = *backend;
     g_zbd.ready = 1;
     return 1;
@@ -144,6 +160,84 @@ static int zbd_partition_scan_read(void *context, uint64_t lba,
            device->read_abs(sector, lba, 1);
 }
 
+static void zbd_pi_growth_marker(uint8_t marker[512], uint64_t partition_first,
+                                 uint64_t partition_sectors,
+                                 uint64_t redsea_sectors, uint64_t volume_id) {
+    const char *magic = "RSGPI001";
+    for (unsigned i = 0; i < 512; i++) marker[i] = 0;
+    for (unsigned i = 0; i < 8; i++) marker[i] = (uint8_t)magic[i];
+    uint64_t values[5] = {partition_first, partition_sectors, redsea_sectors,
+                          redsea_sectors, volume_id};
+    for (unsigned field = 0; field < 5; field++)
+        for (unsigned byte = 0; byte < 8; byte++)
+            marker[8 + field * 8 + byte] =
+                (uint8_t)(values[field] >> (byte * 8));
+    for (unsigned byte = 0; byte < 4; byte++)
+        marker[48 + byte] = (uint8_t)(ZEAL_PI_GROWTH_JOURNAL_SECTORS >>
+                                      (byte * 8));
+    for (unsigned byte = 0; byte < 4; byte++)
+        marker[52 + byte] = (uint8_t)(zeal_partition_crc(marker, 52) >>
+                                      (byte * 8));
+}
+
+static int zbd_pi_growth_marker_read(const struct zeal_block_backend *device,
+                                     uint64_t partition_first,
+                                     uint64_t partition_sectors,
+                                     uint64_t *redsea_out) {
+    uint8_t marker[512], boot[512];
+    uint64_t source_sectors = ZEAL_SRC_SECTS + ZEAL_SRC_SHADOW_SECTS;
+    uint64_t reserve = ZEAL_PI_GROWTH_RESERVED_SECTORS;
+    if (!device || !device->read_abs || !redsea_out ||
+        partition_sectors <= source_sectors + reserve ||
+        !zeal_partition_range_valid(partition_first, partition_sectors,
+                                    device->device_sectors))
+        return 0;
+    uint64_t source_first = partition_sectors - source_sectors;
+    uint64_t redsea = source_first - reserve;
+    uint64_t marker_lba = partition_first + redsea +
+                          ZEAL_PI_GROWTH_JOURNAL_SECTORS;
+    if (!device->read_abs(marker, marker_lba, 1) ||
+        !device->read_abs(boot, partition_first, 1)) return 0;
+    const char *magic = "RSGPI001";
+    for (unsigned i = 0; i < 8; i++) if (marker[i] != (uint8_t)magic[i]) return 0;
+    if (zeal_partition_u64(marker + 8) != partition_first ||
+        zeal_partition_u64(marker + 16) != partition_sectors ||
+        zeal_partition_u64(marker + 24) != redsea ||
+        zeal_partition_u64(marker + 32) != redsea ||
+        zeal_partition_u64(marker + 40) != zeal_partition_u64(boot + 40) ||
+        zeal_partition_u32(marker + 48) != ZEAL_PI_GROWTH_JOURNAL_SECTORS ||
+        zeal_partition_u32(marker + 52) != zeal_partition_crc(marker, 52) ||
+        boot[3] != 0x88 || boot[510] != 0x55 || boot[511] != 0xaa ||
+        zeal_partition_u64(boot + 8) != 0 ||
+        zeal_partition_u64(boot + 16) != redsea ||
+        zeal_partition_u64(boot + 24) <= zeal_partition_u64(boot + 32) ||
+        zeal_partition_u64(boot + 32) >= redsea)
+        return 0;
+    for (unsigned i = 56; i < 512; i++) if (marker[i]) return 0;
+    *redsea_out = redsea;
+    return 1;
+}
+
+static int zbd_reserve_pi_growth_journal(struct zeal_block_backend *backend) {
+    uint64_t source_sectors = ZEAL_SRC_SECTS + ZEAL_SRC_SHADOW_SECTS;
+    if (!backend || !backend->ready || !backend->lba_offset ||
+        backend->redsea_lba || backend->source_a_sectors != ZEAL_SRC_SECTS ||
+        backend->source_b_sectors != ZEAL_SRC_SHADOW_SECTS ||
+        backend->sectors <= source_sectors + ZEAL_PI_GROWTH_RESERVED_SECTORS ||
+        backend->source_a_lba != backend->sectors - source_sectors ||
+        backend->source_b_lba != backend->source_a_lba + ZEAL_SRC_SECTS)
+        return 0;
+    if (backend->growth_journal_sectors)
+        return backend->growth_journal_sectors == ZEAL_PI_GROWTH_JOURNAL_SECTORS &&
+               backend->growth_journal_lba == backend->redsea_sectors;
+    backend->redsea_sectors = backend->source_a_lba -
+                              ZEAL_PI_GROWTH_RESERVED_SECTORS;
+    backend->growth_journal_lba = backend->redsea_sectors;
+    backend->growth_journal_sectors =
+        (uint32_t)ZEAL_PI_GROWTH_JOURNAL_SECTORS;
+    return zbd_bind(backend);
+}
+
 /* Bind a dedicated data partition as the entire ZealOS-visible block device.
  * The firmware FAT partition is therefore outside the logical LBA range used
  * by RedSea, the source banks, and user-facing block operations. */
@@ -170,6 +264,28 @@ static int zbd_bind_data_partition(const struct zeal_block_backend *device,
     view.source_a_sectors = ZEAL_SRC_SECTS;
     view.source_b_lba = view.source_a_lba + ZEAL_SRC_SECTS;
     view.source_b_sectors = ZEAL_SRC_SHADOW_SECTS;
+    uint8_t boot[512];
+    if (device->read_abs(boot, partition->first_lba, 1) && boot[3] == 0x88 &&
+        boot[510] == 0x55 && boot[511] == 0xaa &&
+        zeal_partition_u64(boot + 8) == 0 &&
+        zeal_partition_u64(boot + 16) > 0 &&
+        zeal_partition_u64(boot + 16) <= view.redsea_sectors)
+        view.redsea_sectors = zeal_partition_u64(boot + 16);
+    uint64_t pi_redsea = 0;
+    int pi_marked_geometry =
+        view.source_a_lba >= ZEAL_PI_GROWTH_RESERVED_SECTORS &&
+        view.redsea_sectors == view.source_a_lba -
+                               ZEAL_PI_GROWTH_RESERVED_SECTORS;
+    if (pi_marked_geometry &&
+        !zbd_pi_growth_marker_read(device, partition->first_lba,
+                                   partition->sector_count, &pi_redsea))
+        return 0;
+    if (pi_marked_geometry) {
+        view.redsea_sectors = pi_redsea;
+        view.growth_journal_lba = pi_redsea;
+        view.growth_journal_sectors =
+            (uint32_t)ZEAL_PI_GROWTH_JOURNAL_SECTORS;
+    }
     return zbd_bind(&view);
 }
 

@@ -1,0 +1,75 @@
+// Both sparse and dense dispatch must preserve cases, ranges and defaults.
+I64 SparseSwitchValue(I64 value)
+{
+    switch (value)
+    {
+        case -10000000: return 1;
+        case 3: return 2;
+        case 20000000: return 3;
+        case 30000000...30000002: return 4;
+        default: return 5;
+    }
+}
+I64 SparseSwitchUnbounded(I64 value)
+{
+    switch [value]
+    {
+        case 1: return 11;
+        case 10000000: return 12;
+        default: return 13;
+    }
+}
+I64 sparse_switch_evaluations;
+I64 SparseSwitchInput()
+{
+    sparse_switch_evaluations++;
+    return 9000000000;
+}
+I64 SparseSwitchWide()
+{
+    I64 result = 0;
+    sparse_switch_evaluations = 0;
+    switch (SparseSwitchInput())
+    {
+        case 5000000000: result = 1; break;
+        case 9000000000: result = 2; break;
+    }
+    if (sparse_switch_evaluations != 1)
+        return -1;
+    return result;
+}
+I64 SparseSubSwitch(I64 value)
+{
+    I64 result = 0;
+    switch (value)
+    {
+        case 1: result = 10; break;
+        start:
+            result += 1;
+            case 10000000: result += 10; break;
+            case 20000000: result += 20; break;
+        end:
+            result += 100;
+            break;
+        default: result = 7;
+    }
+    return result;
+}
+I64 SparseSwitchChecks()
+{
+    if (SparseSwitchValue(-10000000) != 1 || SparseSwitchValue(3) != 2 ||
+        SparseSwitchValue(20000000) != 3 || SparseSwitchValue(30000000) != 4 ||
+        SparseSwitchValue(30000001) != 4 || SparseSwitchValue(30000002) != 4 ||
+        SparseSwitchValue(4) != 5 || SparseSwitchValue(-10000001) != 5 ||
+        SparseSwitchValue(30000003) != 5)
+        return 1;
+    if (SparseSwitchUnbounded(1) != 11 || SparseSwitchUnbounded(10000000) != 12 ||
+        SparseSwitchUnbounded(2) != 13)
+        return 2;
+    if (SparseSwitchWide() != 2)
+        return 3;
+    if (SparseSubSwitch(1) != 10 || SparseSubSwitch(10000000) != 111 ||
+        SparseSubSwitch(20000000) != 121 || SparseSubSwitch(3) != 7)
+        return 4;
+    return 42;
+}

@@ -2237,6 +2237,27 @@ next:
       }
       if (global_var =
               HashFind(ccmp->lex->string, Fs->hash_table, HTT_GLBL_VAR, 1)) {
+        /* Stock ZealOS spells task/CPU register accesses as `Fs->field` and
+         * `Gs->field`, while also declaring the zero-argument Fs()/Gs()
+         * intrinsics. The bootstrap namespace can contain a same-named data
+         * symbol for the x86 segment register; on ARM64 that storage is not
+         * the current task/CPU pointer. Prefer the matching intrinsic when
+         * the upstream segment spelling is used, so normal implicit-call
+         * parsing routes it through the port's current-task bridge. */
+        if ((!strcmp(ccmp->lex->string, "Fs") ||
+             !strcmp(ccmp->lex->string, "Gs")) &&
+            (tc_fun = (CHashFun *)HashFind(ccmp->lex->string, Fs->hash_table,
+                                           HTT_FUN, 1)) &&
+            tc_fun->import_name &&
+            ((!strcmp(ccmp->lex->string, "Fs") &&
+              (!strcmp(tc_fun->import_name, "IC_FS") ||
+               !strcmp(tc_fun->import_name, "0x15"))) ||
+             (!strcmp(ccmp->lex->string, "Gs") &&
+              (!strcmp(tc_fun->import_name, "IC_GS") ||
+               !strcmp(tc_fun->import_name, "0x17")))))
+          global_var = NULL;
+      }
+      if (global_var) {
         ic->type = IC_GLOBAL;
         ic->global_var = global_var;
         goto name_pass;
@@ -2679,6 +2700,13 @@ int64_t _PrsStmt(CCmpCtrl *ccmp) {
   char *import_name = NULL, *string;
   int64_t str_len, argc;
 label_loop:
+  /* The pinned ZealOS tree has statements with a comma on its own line
+   * immediately before an expression (for example DevInfo.ZC's PCI loop).
+   * Stock ZealC accepts this as a leading continuation marker.  It has no
+   * left-hand expression at statement scope, so consume the marker here and
+   * let the ordinary expression parser handle the statement that follows. */
+  if (ccmp->lex->cur_tok == ',')
+    Lex(ccmp->lex);
   // Check for label if not a function,global or local
   if (ccmp->lex->cur_tok == TK_NAME) {
     if (ccmp->cur_fun)
@@ -2868,13 +2896,45 @@ not_label:
     goto prs_global;
   } else if (PrsKw(ccmp, TK_KW__INTERN)) {
     /* An intrinsic name describes compiler semantics, not an executable
-     * x86 address. Keep its declaration visible, but unbound on ARM64. */
+     * x86 address. Stock KernelB headers pass an opcode constant here; after
+     * macro expansion that is an integer token rather than a name. Preserve
+     * both spellings so host bindings can resolve by function name and an
+     * unbound intrinsic still reports its requested opcode. */
     if (ccmp->cur_fun)
       ParseErr(ccmp, "_intern declarations must be at file scope.");
     flags = PRSF_INTRINSIC;
-    if (ccmp->lex->cur_tok != TK_NAME)
+    if (ccmp->lex->cur_tok == TK_NAME) {
+      import_name = A_STRDUP(ccmp->lex->string, NULL);
+    } else if (ccmp->lex->cur_tok == TK_I64) {
+      const char *canonical_name = NULL;
+      char numeric_name[32];
+      /* These stock CompilerA opcode constants already have ARM64 call-site
+       * implementations below. Normalize numeric _intern declarations to
+       * the names those implementations and the validation path recognize. */
+      switch ((uint64_t)ccmp->lex->integer) {
+      case 0x6c:
+        canonical_name = "IC_RFLAGS_GET";
+        break;
+      case 0x71:
+        canonical_name = "IC_RBP_GET";
+        break;
+      case 0x73:
+        canonical_name = "IC_RSP_GET";
+        break;
+      case 0x76:
+        canonical_name = "IC_RDTSC";
+        break;
+      }
+      if (canonical_name) {
+        import_name = A_STRDUP(canonical_name, NULL);
+      } else {
+        snprintf(numeric_name, sizeof(numeric_name), "0x%llx",
+                 (unsigned long long)ccmp->lex->integer);
+        import_name = A_STRDUP(numeric_name, NULL);
+      }
+    } else {
       ParseErr(ccmp, "Expected an intrinsic name after _intern.");
-    import_name = A_STRDUP(ccmp->lex->string, NULL);
+    }
     Lex(ccmp->lex);
     goto prs_global;
   } else if (PrsKw(ccmp, TK_KW_IMPORT)) {
@@ -4346,8 +4406,13 @@ int64_t AssignRawTypeToNode(CCmpCtrl *ccmp, CRPN *rpn) {
     break;
   case IC_GLOBAL:
     if (rpn->global_var->base.type & HTT_GLBL_VAR) {
+      /* Ordinary `extern` globals may be defined later in the same or a
+       * subsequent source unit; the ARM64 backend resolves their data_addr
+       * slot at runtime. An explicit `_extern NAME` data import has no such
+       * implicit provider contract, so reject its use unless the named
+       * storage binding already exists instead of emitting a null dereference. */
       if ((rpn->global_var->base.type & HTF_EXTERN) &&
-          !rpn->global_var->data_addr)
+          rpn->global_var->import_name && !rpn->global_var->data_addr)
         ParseErr(ccmp, "AArch64 external data '%s' is not bound.",
                  rpn->global_var->base.str);
       rpn->ic_class = rpn->global_var->var_class;
@@ -4961,7 +5026,8 @@ int64_t PrsSwitch(CCmpCtrl *cctrl) {
   CSubSwitch subs, *tmpss;
   CCodeMisc *lb_dft = CodeMiscNew(cctrl, CMT_LABEL),
             *lb_exit = CodeMiscNew(cctrl, CMT_LABEL), *old_break_to, *jmp_tab;
-  int64_t k_low = INT_MAX, k_hi = INT_MIN, last, lo, hi, idx;
+  int64_t k_low = INT64_MAX, k_hi = INT64_MIN, last, lo, hi, idx;
+  int last_valid = 1;
   old_break_to = cctrl->code_ctrl->break_to;
   cctrl->code_ctrl->break_to = lb_exit;
   aiwnios_switch_depth++;
@@ -5065,11 +5131,19 @@ int64_t PrsSwitch(CCmpCtrl *cctrl) {
   }
       tmps->label = label->code_misc;
       if (cctrl->lex->cur_tok == ':') {
-        if (k_low == INT_MAX) {
+        if (!header) {
           tmps->val = k_low = 0;
           last = 1;
         } else {
-          tmps->val = last++;
+          if (!last_valid) {
+            ParseErr(cctrl, "Implicit switch case exceeds I64_MAX.");
+            aiwnios_switch_depth--;
+            return 0;
+          }
+          tmps->val = last;
+          last_valid = last != INT64_MAX;
+          if (last_valid)
+            last++;
         }
         if (tmps->val > k_hi)
           k_hi = tmps->val;
@@ -5089,17 +5163,22 @@ int64_t PrsSwitch(CCmpCtrl *cctrl) {
           if (hi > k_hi)
             k_hi = hi;
           INS_TMPSS;
-          for (lo = lo + 1; lo <= hi; lo++) {
+          while (lo < hi) {
+            lo++;
             tmps = A_CALLOC(sizeof(CSwitchCase), NULL);
             last = tmps->val = lo;
             tmps->label = label->code_misc;
             INS_TMPSS;
           }
-          last++;
+          last_valid = last != INT64_MAX;
+          if (last_valid)
+            last++;
         } else {
           hi = lo;
           INS_TMPSS;
-          last = lo + 1;
+          last_valid = lo != INT64_MAX;
+          if (last_valid)
+            last = lo + 1;
         }
         if (cctrl->lex->cur_tok == ':') {
           Lex(cctrl->lex);
@@ -5214,10 +5293,33 @@ ret:
   if (header) {
   gen_tab:
     jmp_tab = CodeMiscNew(cctrl, CMT_JMP_TAB);
-    jmp_tab->jmp_tab = A_CALLOC((k_hi - k_low + 1) * sizeof(CCodeMisc *), NULL);
+    uint64_t span = (uint64_t)k_hi - (uint64_t)k_low;
+    uint64_t count = 0;
+    for (tmps = header; tmps; tmps = tmps->next)
+      count++;
+    if (span > 4095 && (span / 4 >= count || span == UINT64_MAX)) {
+      CSparseSwitchEntry *entries = A_CALLOC(count * sizeof(*entries), NULL);
+      jmp_tab->flags |= CMF_JMP_TABLE_SPARSE;
+      jmp_tab->jmp_tab = (CCodeMisc **)entries;
+      jmp_tab->lo = count;
+      jmp_tab->dft_lab = lb_dft;
+      // Preserve the dense table's handling of repeated case values: the
+      // earliest label wins because the parser's list is in reverse order.
+      idx = count;
+      while (header) {
+        tmps = header->next;
+        entries[--idx] = (CSparseSwitchEntry){header->val, header->label};
+        A_FREE(header);
+        header = tmps;
+      }
+      switch_ir->code_misc = jmp_tab;
+      goto switch_table_done;
+    }
+    uint64_t dense_count = span + 1;
+    jmp_tab->jmp_tab = A_CALLOC(dense_count * sizeof(CCodeMisc *), NULL);
     while (header) {
       tmps = header->next;
-      jmp_tab->jmp_tab[header->val - k_low] = header->label;
+      jmp_tab->jmp_tab[(uint64_t)header->val - (uint64_t)k_low] = header->label;
       A_FREE(header);
       header = tmps;
     }
@@ -5225,12 +5327,13 @@ ret:
     jmp_tab->lo = k_low;
     jmp_tab->hi = k_hi;
     // Fill in the NULL's with default
-    for (idx = k_low; idx <= k_hi; idx++) {
-      if (!jmp_tab->jmp_tab[idx - k_low])
-        jmp_tab->jmp_tab[idx - k_low] = lb_dft;
+    for (uint64_t table_i = 0; table_i < dense_count; table_i++) {
+      if (!jmp_tab->jmp_tab[table_i])
+        jmp_tab->jmp_tab[table_i] = lb_dft;
     }
     switch_ir->code_misc = jmp_tab;
   }
+switch_table_done:
   cctrl->flags = old_flags;
   aiwnios_switch_depth--;
   return 1;

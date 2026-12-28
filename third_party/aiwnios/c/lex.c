@@ -98,6 +98,8 @@ enter:;
   } else {
     // Free all the assets of the previous file
     last = file->last;
+    if (lex->port_file_end && file->is_file)
+      lex->port_file_end(lex, file);
     if (file->port_close)
       file->port_close(file);
     A_FREE(file->text);
@@ -201,7 +203,7 @@ static int64_t LexSkipMultlineComment(CLexer *lex) {
 }
 
 static int64_t LexString(CLexer *lex, int64_t till) {
-  int64_t idx, chr1, hex;
+  int64_t idx, chr1, hex, in_doldoc = 0, dol_link_candidate = 0;
   int64_t old_quotes = lex->port_in_quotes;
   lex->port_in_quotes = till == '"';
   for (idx = 0;;) {
@@ -214,6 +216,18 @@ static int64_t LexString(CLexer *lex, int64_t till) {
       }
       lex->flags |= LEXF_USE_LAST_CHAR;
       chr1 = '$';
+      /* DolDoc link records embedded in a quoted string contain their own
+       * raw quoted arguments, for example $LK,"label",A="path"$. Recognize
+       * the LK opener so unrelated single-dollar text cannot hide the C
+       * string's closing quote. */
+      if (till == '"') {
+        if (in_doldoc) {
+          in_doldoc = 0;
+          dol_link_candidate = 0;
+        } else {
+          dol_link_candidate = 1;
+        }
+      }
       goto ins;
       break;
     case '\\':
@@ -275,6 +289,15 @@ static int64_t LexString(CLexer *lex, int64_t till) {
       break;
     default:
     ins:
+      if (!in_doldoc && dol_link_candidate && chr1 != '$') {
+        if (dol_link_candidate == 1 && chr1 == 'L')
+          dol_link_candidate = 2;
+        else if (dol_link_candidate == 2 && chr1 == 'K') {
+          in_doldoc = 1;
+          dol_link_candidate = 0;
+        } else
+          dol_link_candidate = 0;
+      }
       if (idx + 1 >= sizeof(lex->string)) {
         LexErr(lex, "String exceedes lexer literal capacity.");
         return ERR;
@@ -283,7 +306,7 @@ static int64_t LexString(CLexer *lex, int64_t till) {
       break;
     case '\'':
     case '"':
-      if (till == chr1)
+      if (till == chr1 && !in_doldoc)
         goto fin;
       goto ins;
     }
@@ -370,10 +393,24 @@ re_enter:;
     return lex->cur_tok = '`';
     break;
   case '$':
-    if (LexAdvChr(lex) == '$')
+    chr2 = LexAdvChr(lex);
+    if (chr2 == '$')
       return lex->cur_tok = TK_LAYOUT_OFF;
-    LexErr(lex, "Expected '$$' for a class layout offset.");
-    return lex->cur_tok = ERR;
+    /* ZealOS source files can contain top-level DolDoc formatting records
+     * such as $TR,"LineRep"$ and $ID,2$ between executable statements.
+     * They affect the stock editor/document view, not the compiled code. */
+    if (chr2 == ERR || !chr2) {
+      LexErr(lex, "Unterminated DolDoc source record.");
+      return lex->cur_tok = ERR;
+    }
+    lex->flags |= LEXF_USE_LAST_CHAR;
+    while ((chr2 = LexAdvChr(lex)) && chr2 != ERR && chr2 != '$')
+      ;
+    if (chr2 != '$') {
+      LexErr(lex, "Unterminated DolDoc source record.");
+      return lex->cur_tok = ERR;
+    }
+    goto re_enter;
   case ';':
     return lex->cur_tok = ';';
     break;
@@ -932,6 +969,8 @@ lex_ident: {
           LexErr(lex, "Could not compile #assert expression.");
         if (lex->port_sync)
           lex->port_sync(lex);
+        if (lex->port_exec)
+          lex->port_exec(lex, code);
         ret = FFI_CALL_TOS_0(code);
         A_FREE(code);
         CodeCtrlPop(cc);
@@ -979,6 +1018,8 @@ lex_ident: {
             }
             if (lex->port_sync)
               lex->port_sync(lex);
+            if (lex->port_exec)
+              lex->port_exec(lex, code);
             FFI_CALL_TOS_0(code);
             A_FREE(code);
             CodeCtrlPop(cc);
@@ -1046,6 +1087,8 @@ lex_ident: {
           if (code = Compile(cc, NULL, NULL, NULL)) {
             if (lex->port_sync)
               lex->port_sync(lex);
+            if (lex->port_exec)
+              lex->port_exec(lex, code);
             ret = FFI_CALL_TOS_0(code);
           }
           A_FREE(code);

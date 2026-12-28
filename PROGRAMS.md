@@ -99,11 +99,73 @@ records the first diagnostic, which is a starting point rather than a proven
 root cause. These probes use bundled source overlays and do not establish
 unchanged-source or runtime compatibility.
 
+After that recheck, the development compiler gained sparse switch dispatch;
+`make check-sparse-switch` exercises the dispatch and recompiles the
+text-conversion source. The published Preview 2 binaries predate that fix.
+
 The catalog no longer resets and partially reconstructs the desktop compiler
 context after ordinary isolated-task failures. A focused regression verifies
 that an expected failure is followed by successful compilation of a real
-system utility. The complete 340-entry sweep still needs a successful rerun:
-the unmodified run exhausted the compiler arena before completing.
+system utility. After the sparse-switch fix, the complete 340-entry sweep
+finished: 243 entries were marked compiled (including include fragments checked
+through their parent), 91 were blocked, and six were intentionally skipped.
+Both normal application-loader checks passed and the guest remained ready.
+See the [full sweep record](docs/acceptance/utm-sparse-switch-source-sweep-2026-11-17.json).
+This is compile-only evidence for the development build, not a retest of every
+application or of the published Preview 2 images.
+
+A subsequent development build loads stock `Memory.ZC` and `DiskCheck.ZC` in
+the desktop namespace and exposes task heap accounting through guest-layout
+views. The [next 340-entry sweep](docs/acceptance/utm-report-modules-source-sweep-2026-11-17.json)
+recorded 245 compiled, 89 blocked, and six intentionally skipped; `MemRep.ZC`
+and `TaskRep.ZC` changed from blocked to compiled, with no catalog regressions.
+`MakeUtils.ZC` and `MakeHome.ZC` now reach a separate unresolved `Touch`
+dependency. Memory-report and mounted RedSea free-space behavior have focused
+QEMU checks; allocator free-list/heap-walk parity and Pi hardware validation
+are not established by this sweep.
+
+The next development change loads the pinned-source `Touch` functions at desktop
+startup, retaining the filename until the ARM64 `DirNew` bridge returns. A
+focused QEMU source-volume test confirmed attribute, timestamp,
+and file-content persistence after a cold reboot; an allocator-reuse test
+checks that the filename remains valid during the update. `MakeUtils.ZC` then compiled
+in its targeted probe; `MakeHome.ZC` reached the separate `MapFileLoad`
+dependency. `Touch` metadata updates remain unavailable on RAM and RedSea
+drives. These are development results, not Preview 2 image claims.
+The subsequent [full 340-entry sweep](docs/acceptance/utm-touch-source-sweep-2026-11-17.json)
+recorded 247 compiled, 87 blocked, and six skipped; `DocUtils.ZC` and
+`MakeUtils.ZC` compiled where they previously failed, with no entries changing
+from compiled to blocked. `MakeHome.ZC` remained blocked at `MapFileLoad`.
+
+On 2026-11-18, the development desktop gained the map loader and the stock
+Bible line-lookup dependency needed by `MakeHome.ZC`. A targeted check and a
+[full catalog rerun](docs/acceptance/utm-mapfile-source-sweep-2026-11-18.json)
+both compiled `MakeHome.ZC`: the catalog recorded 248 compiled, 86 blocked,
+and six intentionally skipped, with no prior compiled entries regressing.
+The catalog is compile-only and does not establish compiler-native/x86
+debug-map support. The map loader rejects debug entries with malformed line
+ranges or insufficient payload bytes; this does not implement x86 debug maps.
+The [post-review catalog rerun](docs/acceptance/utm-review-regression-2026-11-18.json)
+retained the same 248 compiled, 86 blocked, and six skipped classifications.
+
+A subsequent [focused runtime test](docs/acceptance/utm-makehome-runtime-2026-11-18.json)
+ran the actual `MakeHome.ZC` on a disposable PCI QEMU disk. It checked the
+stock localization fallback, creation of both user terminals, the queued
+`Once` startup file, and preservation of a user file after a cold reboot.
+Task exhaustion now fails cleanly instead of dereferencing a failed spawn;
+the bounded ARM64 task capacity was also increased to accommodate startup.
+This is development-build evidence, not an exhaustive comparison with a
+running x86 ZealOS system or a physical Raspberry Pi test.
+
+The ARM64 `Sprite3` bridge accepts stock packed records, including the
+single-element option used by the sprite editor. Follow-up raster fixes match
+the recorded stock x86 ZealOS bitmap hashes for the tested lines, rectangles,
+circles, text, and open and closed splines. A focused ARM64 check also covers
+affine transformations that depend on spline control-point Z. This is sample
+coverage, not general graphics parity: transformed/projective circles and
+spline depth-buffer behavior need further stock comparisons. Both tested mesh
+records rendered, but stock lighting varied between runs. See the
+[packed-sprite comparison](docs/acceptance/packed-sprite-raster-2026-11-18.md).
 
 A targeted PCI QEMU compile-only sweep covered 290 selected Apps and support
 sources: 193 compiled and 97 did not compile in isolation. All 20 selected

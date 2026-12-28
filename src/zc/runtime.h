@@ -1,6 +1,9 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "config.h"
+/* Root plus twelve guest task slots, with dedicated executive and system
+ * slots. The framebuffer reserves one further slot for its shell. */
 typedef void (*zc_output_fn)(const char *);
 /* A native-session key source returns one MESSAGE_KEY_DOWN/UP event, or zero.
  * reset discards shell-era device events before a guest call takes input. */
@@ -27,12 +30,22 @@ uint64_t zc_raw_disk_sectors(void);
 int zc_raw_disk_read(void *dst, uint64_t sector, uint64_t count);
 int zc_raw_disk_write(const void *src, uint64_t sector, uint64_t count);
 int zc_raw_redsea_geometry(uint64_t *base, uint64_t *sectors);
+/* Read-only PCI configuration access for the stock PCI reporting modules. */
+uint16_t zc_pci_bus_count(void);
+uint32_t zc_pci_config_read32(uint32_t bus, uint32_t device,
+                              uint32_t function, uint32_t offset);
 /* Actual boot module media, from Limine (generic disk/optical/TFTP). */
 void zc_set_boot_media(uint32_t media_type);
 /* UTC boot epoch, or -1 when unavailable, paired with its counter sample. */
 void zc_set_boot_time(int64_t timestamp, uint64_t counter);
+/* Project Limine's handoff map to pinned ZealOS MEM_E801/MEM_E820 views. */
+struct zeal_handoff;
+int zc_set_boot_memory_map(const struct zeal_handoff *handoff);
 /* Read-only source archive. The bytes must stay alive for the session. */
 void zc_init(const void *archive, size_t size, zc_output_fn output);
+/* Emit bounded source/statement breadcrumbs only during the opt-in stock
+ * StartOS execution probe. */
+void zc_set_stock_startos_probe_trace(int enabled);
 /* Load the pinned ZealOS kernel/window/graphics source for normal UTM boot. */
 int zc_start_graphics(void);
 /* Start the loaded upstream WinMgrTask once, leaving the bootstrap shell active. */
@@ -60,6 +73,7 @@ int zc_call(const char *name, int64_t *result);
 void zc_idle_step(void);
 /* Best-effort name for a PC in the current session's generated code arena. */
 const char *zc_debug_function_for_pc(uintptr_t pc, uintptr_t *offset);
+const char *zc_debug_active_source(uint64_t *line);
 /* Packed absolute tablet sample for ZealC window-control polling, or -1. */
 int64_t zc_tablet_sample(void);
 /* True while a live child owns input; the shell must not read device keys. */

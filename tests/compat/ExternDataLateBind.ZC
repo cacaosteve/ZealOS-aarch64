@@ -1,0 +1,22 @@
+extern I64 ExternDataLateBindValue;
+
+I64 ExternDataLateBindRead()
+{
+    return ExternDataLateBindValue;
+}
+
+I64 ExternDataLateBindWrite(I64 value)
+{
+    ExternDataLateBindValue = value;
+    return ExternDataLateBindValue;
+}
+
+I64 ExternDataLateBindValue = 42;
+
+I64 ExternDataLateBindChecks()
+{
+    if (ExternDataLateBindRead() != 42) return 1;
+    if (ExternDataLateBindWrite(43) != 43) return 2;
+    if (ExternDataLateBindRead() != 43) return 3;
+    return 42;
+}

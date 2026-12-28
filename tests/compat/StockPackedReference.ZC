@@ -1,0 +1,23 @@
+// Shared with the disposable stock x86 ZealOS comparison.
+I64 StockPackedTest()
+{
+    CDC *dc = DCNew(32, 32);
+    U8 *records = CAlloc(32);
+    I32 v;
+    I64 result = 42;
+    MemSet(dc->body, 0, dc->width_internal * dc->height);
+    dc->color = 3;
+    records[0] = SPT_COLOR; records[1] = 5;
+    records[2] = SPT_SHIFT;
+    v = 2; MemCopy(records + 3, &v, 4);
+    v = 1; MemCopy(records + 7, &v, 4);
+    records[11] = SPT_PT;
+    v = 4; MemCopy(records + 12, &v, 4);
+    v = 6; MemCopy(records + 16, &v, 4);
+    Sprite3(dc, 0, 0, 0, records);
+    if (dc->body[7 * dc->width_internal + 6] != 5 || dc->color != 3)
+        result = 2;
+    Free(records); DCDel(dc);
+    return result;
+}
+Print("STOCK PACKED RESULT %d\n", StockPackedTest());

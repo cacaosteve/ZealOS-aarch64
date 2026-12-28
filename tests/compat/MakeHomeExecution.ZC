@@ -1,0 +1,57 @@
+// Run the actual root MakeHome on the harness's disposable disk clone.
+I64 makehome_once_seen;
+I64 MakeHomeTerminalCount()
+{
+    I64 i, count = 0;
+    CBootstrapTerminalState *state;
+    for (i = 0; i < BOOTSTRAP_TERMINAL_STATES; i++)
+    {
+        state = &bootstrap_terminal_states[i];
+        if (state->task && BootstrapGuiTerminalState(state->task))
+            count++;
+    }
+    return count;
+}
+I64 MakeHomeExecutionChecks()
+{
+    U8 *content;
+    U8 *once = "makehome_once_seen=42;\n";
+    I64 size, i, terminals_before = MakeHomeTerminalCount;
+    if (FileWrite("/Home/MakeHomeKeep.TXT", "keep", 4) != 4)
+        return 1;
+    if (FileWrite("/Home/Once.ZC", once, StrLen(once)) != StrLen(once))
+        return 4;
+    makehome_once_seen = 0;
+    gr.continuous_scroll = FALSE;
+    ExeFile2("/MakeHome.ZC");
+    if (!gr.continuous_scroll)
+        return 2;
+    for (i = 0; i < 500 && makehome_once_seen != 42; i++)
+        Sleep(10);
+    if (makehome_once_seen != 42)
+        return 5;
+    if (MakeHomeTerminalCount < terminals_before + 2)
+        return 7;
+    if (!Del("/Home/Once.ZC"))
+        return 6;
+    content = FileRead("/Home/MakeHomeKeep.TXT", &size);
+    if (!content || size != 4 || StrCompare(content, "keep"))
+    {
+        Free(content);
+        return 3;
+    }
+    Free(content);
+    return 42;
+}
+I64 MakeHomeColdChecks()
+{
+    I64 size;
+    U8 *content = FileRead("/Home/MakeHomeKeep.TXT", &size);
+    if (!content || size != 4 || StrCompare(content, "keep"))
+    {
+        Free(content);
+        return 1;
+    }
+    Free(content);
+    return 42;
+}

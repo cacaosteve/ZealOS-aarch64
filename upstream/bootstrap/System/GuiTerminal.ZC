@@ -43,13 +43,14 @@ class CBootstrapTerminalState
     I64 input_len;
     I64 last_edit_result;
 };
-CBootstrapTerminalState bootstrap_terminal_states[8];
+#define BOOTSTRAP_TERMINAL_STATES 12
+CBootstrapTerminalState bootstrap_terminal_states[BOOTSTRAP_TERMINAL_STATES];
 
 CBootstrapTerminalState *BootstrapGuiTerminalState(CTask *task)
 {
     I64 i;
     CBootstrapTerminalState *state;
-    for (i = 0; i < 8; i++)
+    for (i = 0; i < BOOTSTRAP_TERMINAL_STATES; i++)
     {
         state = &bootstrap_terminal_states[i];
         if (state->task == task && TaskValidate(task) &&
@@ -65,7 +66,7 @@ CBootstrapTerminalState *BootstrapGuiTerminalRegister()
     CBootstrapTerminalState *state = BootstrapGuiTerminalState(Fs);
     if (state)
         return state;
-    for (i = 0; i < 8; i++)
+    for (i = 0; i < BOOTSTRAP_TERMINAL_STATES; i++)
     {
         state = &bootstrap_terminal_states[i];
         if (!TaskValidate(state->task) || state->task_num != state->task->task_num)
@@ -1611,7 +1612,7 @@ I64 BootstrapGuiTerminalStop()
 
     if (active_gr && active_gr->fp_final_screen_update == &BootstrapGuiTerminalFinalUpdate)
         active_gr->fp_final_screen_update = bootstrap_gui_terminal_final_update;
-    for (i = 0; i < 8; i++)
+    for (i = 0; i < BOOTSTRAP_TERMINAL_STATES; i++)
     {
         state = &bootstrap_terminal_states[i];
         if (TaskValidate(state->task) && state->task_num == state->task->task_num)

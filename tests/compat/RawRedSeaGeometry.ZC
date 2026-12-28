@@ -28,7 +28,9 @@ I64 RawRedSeaPresentChecks()
     CDrive *drive;
     CBlkDev *bd;
     U8 *buf, *saved, *pattern;
-    I64 caught = 0, i;
+    I64 caught = 0, i, expected_free = 0, bitmap_bits;
+    CDrive *previous_drive;
+    U8 *previous_dir;
     Bool write_ok, readback_ok, restore_ok;
     if (!ZcRawRedSeaGeometry(&base, &sectors))
         return 1;
@@ -47,6 +49,23 @@ I64 RawRedSeaPresentChecks()
     // RedSea fixture before changing the drive bounds for the raw-sector test.
     if (DiskCheck('D', FALSE, FALSE))
         return 10;
+    // Compare the stock free-space report with the mounted bitmap, and make
+    // sure it restores the caller's drive and directory.
+    previous_drive = Fs->cur_dv;
+    previous_dir = StrNew(Fs->cur_dir);
+    bitmap_bits = drive->size + drive->drv_offset - drive->data_area;
+    buf = CAlloc((bitmap_bits + 7) / 8 + BLK_SIZE);
+    if (!previous_dir || !buf || !BlkRead(drive, buf, drive->fat1,
+        ((bitmap_bits + 7) / 8 + BLK_SIZE - 1) / BLK_SIZE))
+        return 11;
+    for (i = 0; i < bitmap_bits; i++)
+        if (!Bt(buf, i))
+            expected_free += BLK_SIZE * drive->spc;
+    Free(buf);
+    if (DriveUnused('D') != expected_free || Fs->cur_dv != previous_drive ||
+        StrCompare(Fs->cur_dir, previous_dir))
+        return 12;
+    Free(previous_dir);
     // Run the actual TOSMisc dispatcher too: it must skip source-only C and
     // invoke the stock checker on the mounted RedSea D drive.
     DiskCheckAll();

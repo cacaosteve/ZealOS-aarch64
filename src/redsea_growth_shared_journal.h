@@ -1,7 +1,7 @@
-/* Experimental coordination for borrowing the EFI undo journal. Not wired to
- * guest startup. The caller must validate disk identity, partition bounds,
- * ownership of the gap and absence of pending EFI/source updates, and hold an
- * exclusive lock until cleanup completes. Unknown journal contents fail shut. */
+/* UTM guest coordination for borrowing the EFI undo journal. The caller must
+ * validate disk identity, partition bounds, ownership of the gap and absence
+ * of pending EFI/source updates, and hold exclusive I/O until cleanup
+ * completes. Unknown journal contents fail shut. Pi does not use this layout. */
 #pragma once
 #include "upgrade_journal.h"
 #define RSG_SHARED_PRIMARY 1996ull

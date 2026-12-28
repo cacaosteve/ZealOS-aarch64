@@ -1,0 +1,11 @@
+$TR,"DolDoc quoted-link lexer regression"$
+$ID,2$
+I64 DolDocQuotedLinkStringChecks()
+{
+    U8 *link = "The $LK+PU,"Holy Spirit ",A="FI::: /Adam/God / HSNotes.DD "$ can puppet you.\n\n";
+    U8 *expected = "The $LK+PU,\"Holy Spirit \",A=\"FI::: /Adam/God / HSNotes.DD \"$ can puppet you.\n\n";
+    if (StrCompare(link, expected))
+        return 0;
+    return 0x2a;
+}
+$ID,-2$

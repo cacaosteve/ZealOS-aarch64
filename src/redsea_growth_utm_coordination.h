@@ -1,6 +1,6 @@
-/* Experimental, read-only admission checks for borrowing the UTM EFI journal.
- * The guest does not call this yet. Recovery must run before this admission
- * check and before EFI recovery, and the caller must hold exclusive I/O. */
+/* Read-only admission checks used by the UTM guest before borrowing its EFI
+ * journal. Directory recovery runs before this check and before EFI recovery;
+ * the caller must hold exclusive I/O. Pi's partition layout is not admitted. */
 #pragma once
 #include "redsea_growth_shared_journal.h"
 #include "upgrade_preflight.h"

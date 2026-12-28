@@ -1098,7 +1098,7 @@
       "kind": "demo_source_or_component",
       "compile": "pass",
       "runtime": "partial",
-      "evidence": "docs/acceptance/demo-tosmisc-current-qemu-2026-11-10.json"
+      "evidence": "docs/acceptance/demo-tosmisc-current-c161534e-utm-qemu-2026-11-12.json"
     },
     {
       "path": "/Demo/AcctExample/TOS/TOSTheme.ZC",

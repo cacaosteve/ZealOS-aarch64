@@ -1,0 +1,9 @@
+#define IC_RBP_GET 0x71
+_intern IC_RBP_GET U8 *RBPGet();
+
+I64 StockRbpGetNumericIntrinsicChecks()
+{
+    if (RBPGet() == NULL)
+        return 1;
+    return 42;
+}

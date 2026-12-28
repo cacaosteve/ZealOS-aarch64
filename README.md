@@ -24,9 +24,10 @@ Aiwnios. Some source uses original compiler-private interfaces, x86 assembly,
 or hardware-specific code that this port does not implement. Other syntax and
 runtime behavior may still differ or be untested. Some bundled sources use
 ARM64 adaptations; see [compiler integration and its historical notes](AIWNIOS.md)
-and [compatibility evidence](COMPATIBILITY.md). On the current development
-build, compiling some sparse switch cases can exhaust the compiler's memory;
-the complete source inventory and its runtime behavior remain under review.
+and [compatibility evidence](COMPATIBILITY.md). Preview 2 can exhaust the
+compiler's memory on some sparse switch cases; the development source adds a
+sparse dispatch path, while the complete source inventory and runtime behavior
+remain under review.
 
 QEMU/UTM has an accepted ARM64 ISO install, disk-only desktop boot and
 saved-data persistence milestone. Physical Pi 4B UEFI boots the native
@@ -55,12 +56,22 @@ The splash screen, desktop, and Titanium running in UTM:
 
 ## Regular ZealOS programs
 
-The preview contains pinned Apps and Demo sources. A November 17 ARM64 QEMU
-source sweep reported all 70 pinned Apps files and all 206 Demo files compile
-in their tested contexts ([sweep record](docs/acceptance/utm-app-compiler-sweep-2026-11-17.json)).
-Compile success is not proof that every program works. A November 10 runtime
-ledger recorded 202 Demo sources accepted and four partial; named-app testing
-still has feature and live-UTM gaps. The user has confirmed audible UTM output for
+The preview contains pinned Apps and Demo sources. The November 17 ARM64 QEMU
+sweep reported all 70 pinned Apps files and all 206 Demo files compile in
+their tested contexts ([sweep record](docs/acceptance/utm-app-compiler-sweep-2026-11-17.json)).
+A current development-tree sweep completed all 340 pinned source entries after
+the keyboard-binding and Home compositor fixes. It recorded 254 successful
+compile probes, four sources covered through their including program, 16
+architecture exclusions, and 66 blocked compile probes. Focused stock
+include-order probes have confirmed 24 compile with their parent modules.
+42 still lack a passing named normal-context probe. For runtime and startup
+coverage, see the
+[current compatibility baseline](docs/acceptance/compatibility-baseline-2026-12-27.md)
+and its [detailed catalog report](docs/acceptance/utm-source-catalog-2026-12-26.md).
+That result is from the dirty development worktree, not the published Preview 2
+artifacts. A November 10 runtime ledger recorded 202 Demo sources accepted and
+four partial; named-app testing still has feature and live-UTM gaps. The user
+has confirmed audible UTM output for
 `Beep(60);` and Psalmody during UTM testing. See
 [PROGRAMS.md](PROGRAMS.md) for per-program evidence and remaining work.
 
@@ -293,8 +304,13 @@ checked for a visible caret and usable input after startup output. The bundled
 ARM64 `ZSplash.ZC` adapter restores the pinned CP437 mesh asset, runs the
 upstream rotating splash with the native pointer enabled, and restores terminal
 focus when dismissed. Automated scanout checks cover the two-terminal boot,
-splash animation and dismissal, popup windows, terminal input and autocomplete
-fill-in.
+splash animation, terminal input and autocomplete fill-in. A fresh Home run
+after the keyboard and compositor fixes passed splash dismissal, popup display,
+and terminal return. An earlier repeat under heavy host load failed splash
+dismissal, and the latest successful run was not repeated under normal host
+load. Two post-fix runs passed, but both were under elevated host load, so
+stability is not yet accepted. See the
+[latest regression record](docs/acceptance/utm-regression-2026-12-26.md#home-startup-keyboard-binding-recheck).
 The OS menu's Paint Demo keeps a small retained stroke while the left pointer
 button is held, draws a yellow line as the pointer moves, and clears it on
 Escape. QEMU checks exercise pointer sampling, gap interpolation, and actual
@@ -303,7 +319,10 @@ drawn over the graphical terminal; Paint Demo is an inline mode, not a separate
 window. The Escape reset path clears retained strokes and the partial command;
 `make check-home-autostart` exercises the reset and next empty paint frame. The
 final-image UTM guest passed the automated Escape test; the saved UTM screenshot
-shows Paint Demo drawing but does not capture the Escape gesture itself.
+shows Paint Demo drawing but does not capture the Escape gesture itself. The
+separate Home startup splash check remains partial: both transient compositor
+layers now clear before each frame, and two targeted runs passed. Repeat QEMU
+verification under normal host load is still needed to establish stability.
 The original `Cd; #include "Once";` path now runs with the compiler's `.ZC`
 default extension, source-backed `YorN` and `TipOfDay`, and the original tips and
 customization documents. `sys_boot_src` comes from the actual Limine module
@@ -353,6 +372,12 @@ dispatch, while the menu, paint Escape cleanup, and startup graphics checks
 passed in the automated guest gates. See [ACCEPTANCE.md](ACCEPTANCE.md).
 
 [COMPATIBILITY.md](COMPATIBILITY.md) describes the scope and remaining work.
+The dated [Preview 3 compatibility checklist](docs/acceptance/preview-3-compatibility-checklist.md)
+separates verified, partial, missing, intentional, and untested behavior and
+links to the underlying acceptance evidence.
+The [Preview 3 artifact report](docs/acceptance/preview-3-current-artifacts-2026-12-27.md#window-manager-timer-candidates--2026-12-28)
+lists the local ISO and Pi image, checksums, and test results.
+Physical acceptance of the current Pi image is pending.
 This does not boot the original upstream kernel and remains a scoped ARM64
 desktop/runtime port. It includes a guided UTM/QEMU ISO installer for PCI VirtIO disks of
 128 MiB and larger. Pi diagnostics remain a separate path.
@@ -425,8 +450,10 @@ cold reboot passed a physical Pi 4B test on 2026-11-17
 creates a full-size RedSea volume with `/Home` and `/Tmp`, and ordinary
 `FileWrite` create/replace plus `DirMake` use that volume. `.ZC` source saves
 remain in separate source banks. File and bounded directory deletion are
-supported. File moves use copy followed by deletion; automatic directory growth
-is not implemented. See [the writable-storage status and layout](docs/PI4-WRITABLE-STORAGE.md)
+supported. File moves use copy followed by deletion. Automatic directory
+growth has passed a QEMU guest test for the UTM root directory, but remains
+unavailable on Pi and unverified for nested directories. See
+[the writable-storage status and layout](docs/PI4-WRITABLE-STORAGE.md)
 and [the physical editor persistence result](docs/acceptance/pi4-sd-editor-persistence-2026-11-15.json).
 A fresh card needs [pftf/RPi4](https://github.com/pftf/RPi4/releases).
 `make pi-usb-image PI_FIRMWARE_ROOT=/path/to/copied-pftf-boot` builds a live USB

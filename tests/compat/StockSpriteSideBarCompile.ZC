@@ -1,0 +1,11 @@
+// Reproduce the catalog's ARM backend abort with its stock sprite type context.
+#include "/System/Gr/Gr.HH"
+#include "/System/Gr/SpriteSideBar"
+
+I64 StockSpriteSideBarCompileChecks()
+{
+    U8 flags = 0x80;
+    if (Bt(&flags, &SPf_SEL))
+        return 42;
+    return 0;
+}

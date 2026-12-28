@@ -48,7 +48,7 @@ for name, next_name in [('ExeFile', 'RunFile'), ('RunFile', 'ExePutS2'),
         raise SystemExit(name+' wrapper drifted from pinned CMain + cleanup catch')
 compiler_misc = (zeal/'Compiler/CMisc.ZC').read_text()
 option_end = compiler_misc.index('\nasm {')
-if compiler_misc[:option_end].strip() not in (root/'upstream/bootstrap/System/TaskBridge.ZC').read_text():
+if compiler_misc[:option_end].strip() not in bridge:
     raise SystemExit('Option / OptionGet bodies drifted from pinned CMisc source')
 str_source = (zeal/'Kernel/StrA.ZC').read_text()
 first_remove = str_source.split('U8 *StrFirstRemove(', 1)[1].split('\nU8 *StrLastOcc(', 1)[0]
@@ -59,6 +59,67 @@ press_key = str_b_source.split('I64 PressAKey()', 1)[1].split('\nBool AreYouSure
 if 'I64 PressAKey()' + press_key.rstrip() not in bridge:
     raise SystemExit('PressAKey body drifted from pinned StrB source')
 print('PASS pinned Aiwnios originals + documented patch; unchanged ZealOS files; Win progress, CMain cleanup wrappers, Option, StrFirstRemove and PressAKey fixtures')
+
+zdisk_touch = (zeal/'System/BlkDev/ZDiskA.ZC').read_text().split('U0 TouchFile(', 1)[1]
+touch_bridge = (root/'upstream/bootstrap/System/BlkDev/Touch.ZC').read_text()
+old_touch_free = '\t\tFree(de.full_name);\n\t\tif (!StrCompare(attr, "+?"))'
+touch_update_end = '\t\t\tDirNew(drive, cur_dir, &de, FALSE);\n\t\t}'
+if zdisk_touch.count(old_touch_free) != 1 or zdisk_touch.count(touch_update_end) != 1:
+    raise SystemExit('pinned Touch lifetime boundaries changed')
+expected_touch = zdisk_touch.replace(old_touch_free,
+    '\t\tif (!StrCompare(attr, "+?"))', 1).replace(
+        touch_update_end, touch_update_end + '\n\t\tFree(de.full_name);', 1)
+if 'U0 TouchFile(' + expected_touch.strip() not in touch_bridge:
+    raise SystemExit('Touch functions drifted from pinned ZDiskA source')
+bible_prefix = (zeal/'System/God/GodBible.ZC').read_text().split('public U0 BookLines(', 1)[0]
+if bible_prefix.strip() not in (root/'upstream/bootstrap/System/God/BibleCompat.ZC').read_text():
+    raise SystemExit('Bible compatibility functions drifted from pinned GodBible source')
+stock_map = 'public U0 MapFileLoad(' + (zeal/'System/Hash.ZC').read_text().split('public U0 MapFileLoad(', 1)[1]
+stock_paths = '''if (ptr[3] == ':')
+							ptr[3] = blkdev.boot_drive_let;
+						else if (ptr[3] == '~')
+							ptr[3] = *blkdev.home_dir;'''
+arm_paths = '''if (ptr[3] == ':')
+						{
+							if (blkdev.boot_drive_let)
+								ptr[3] = blkdev.boot_drive_let;
+							else
+								ptr[3] = 'C';
+						}
+						else if (ptr[3] == '~')
+						{
+							if (blkdev.home_dir && blkdev.home_dir[1] == ':')
+								ptr[3] = *blkdev.home_dir;
+							else
+								ptr[3] = 'C';
+						}'''
+stock_null = '\tif (!doc) return;'
+arm_null = '\tif (!doc)\n\t{\n\t\tFree(name);\n\t\tFree(absname);\n\t\treturn;\n\t}'
+stock_condition = '\t\t\t\t\tif (doc_e->bin_data->size > MSize(debug_info))'
+arm_condition = '''\t\t\t\t\t// A map entry contains a two-word header followed by one
+\t\t\t\t\t// offset per source line and a final sentinel. Do not trust
+\t\t\t\t\t// line numbers from the file until they fit the payload.
+\t\t\t\t\tif (doc_e->bin_data->size > MSize(debug_info) ||
+\t\t\t\t\t\tdoc_e->bin_data->size < offset(CDebugInfo.body) + 2 * sizeof(U32) ||
+\t\t\t\t\t\tdebug_info->max_line < debug_info->min_line ||
+\t\t\t\t\t\tdebug_info->max_line - debug_info->min_line >
+\t\t\t\t\t\t\t(doc_e->bin_data->size - offset(CDebugInfo.body)) / sizeof(U32) - 2)'''
+stock_loop = '''\t\t\t\t\t\tfor (i = debug_info->min_line; i <= debug_info->max_line + 1; i++)
+\t\t\t\t\t\t{
+\t\t\t\t\t\t\tj = i - debug_info->min_line;'''
+arm_loop = '''\t\t\t\t\t\tfor (j = 0; j < debug_info->max_line - debug_info->min_line + 2; j++)
+\t\t\t\t\t\t{'''
+stock_decl = '\tI64\t\t\t i, j, base=0;'
+arm_decl = '\tI64\t\t\t j, base=0;'
+for old, new in ((stock_paths, arm_paths), (stock_null, arm_null),
+                 (stock_condition, arm_condition), (stock_loop, arm_loop),
+                 (stock_decl, arm_decl)):
+    if stock_map.count(old) != 1:
+        raise SystemExit('pinned MapFileLoad guard pattern changed')
+    stock_map = stock_map.replace(old, new, 1)
+map_bridge = (root/'upstream/bootstrap/System/MapFile.ZC').read_text()
+if stock_map.strip() not in map_bridge:
+    raise SystemExit('MapFileLoad drifted from its pinned source and drive-path adaptation')
 
 color_picker = (root/'upstream/bootstrap/System/DolDoc/ColorPicker.ZC').read_bytes()
 polar_bridge = (root/'upstream/bootstrap/System/Math/PolarBridge.ZC').read_bytes()

@@ -1,8 +1,7 @@
-/* Experimental RedSea directory relocation inside an already-owned undo
- * transaction. This is not connected to the guest. The caller must hold the
- * filesystem lock, recover and own an isolated journal, and abort/recover the
- * transaction after any failure. LBAs are physical and all extents must lie
- * within the journal's allowed range. */
+/* RedSea directory relocation inside an already-owned undo transaction. UTM
+ * validates the shared EFI journal; Pi uses its marked private journal. Both
+ * callers validate volume ownership and recover after any failure. LBAs are
+ * physical and all extents must lie within the journal's allowed range. */
 #pragma once
 #include "redsea_growth_ownership.h"
 

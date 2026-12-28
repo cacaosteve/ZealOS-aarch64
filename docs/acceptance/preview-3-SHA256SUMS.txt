@@ -1,0 +1,2 @@
+7bfed00d043a22e7b2eea3302d18e61f37d20ed791e6b05e3edbc9329cb77e98  zealos-aarch64-preview-3.iso
+42ac25c5abf026c157564974262ea9cc7da502d9bf328f2d17158b192577cebb  zealos-aarch64-pi4b-preview-3.img

@@ -1,0 +1,2 @@
+e393bfd5a3a7f6bc3c539bfa45cf09de0a78261f14004ddcf169905ea3daf00d  build/zealos-aarch64-preview3-timer.iso
+32f1edd52bc95d7753c5f1e9b65ecf6ce36e731f8a659d08596fe25479a16440  build/zealos-pi4b-preview3-timer.img

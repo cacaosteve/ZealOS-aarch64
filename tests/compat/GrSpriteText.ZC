@@ -36,7 +36,7 @@ I64 GrSpriteTextChecks()
 	records[13] = '\n';
 	records[14] = 'B';
 	// records[15] is the text terminator; records[16] is SPT_END.
-	Sprite3(&actual_dc, 3, 4, 0, records);
+	Sprite3Aligned(&actual_dc, 3, 4, 0, records);
 	for (i = 0; i < 64 * 32; i++)
 		if (expected[i] != actual[i])
 			return 3;
@@ -57,7 +57,7 @@ I64 GrSpriteTextChecks()
 	GrLine(&expected_dc, 6, 26, 18, 26);
 	GrLine(&expected_dc, 6, 6, 6, 26);
 	GrLine(&expected_dc, 18, 6, 18, 26);
-	Sprite3(&actual_dc, 3, 4, 0, records);
+	Sprite3Aligned(&actual_dc, 3, 4, 0, records);
 	for (i = 0; i < 64 * 32; i++)
 		if (expected[i] != actual[i])
 			return 4;
@@ -76,7 +76,7 @@ I64 GrSpriteTextChecks()
 	GrLine(&expected_dc, 39, 16, 28, 25);
 	GrLine(&expected_dc, 28, 25, 17, 16);
 	GrLine(&expected_dc, 17, 16, 28, 7);
-	Sprite3(&actual_dc, 3, 4, 0, records);
+	Sprite3Aligned(&actual_dc, 3, 4, 0, records);
 	for (i = 0; i < 64 * 32; i++)
 		if (expected[i] != actual[i])
 			return 5;
@@ -84,4 +84,41 @@ I64 GrSpriteTextChecks()
 	Free(actual);
 	Free(expected);
 	return 0x2a;
+}
+
+I64 GrSpriteTextFallbackChecks()
+{
+    CDC a, b;
+    U8 *a_pixels = CAlloc(16 * 16), *b_pixels = CAlloc(16 * 16);
+    I64 i, result = 42, drawn = 0;
+    if (!a_pixels || !b_pixels)
+    {
+        Free(a_pixels);
+        Free(b_pixels);
+        return 1;
+    }
+    MemSet(&a, 0, sizeof(CDC));
+    MemSet(&b, 0, sizeof(CDC));
+    a.body = a_pixels;
+    b.body = b_pixels;
+    a.width = b.width = a.width_internal = b.width_internal = 16;
+    a.height = b.height = 16;
+    a.dc_signature = b.dc_signature = DCS_SIGNATURE_VAL;
+    a.color.c0.color = b.color.c0.color = 3;
+    BootstrapSpriteTextLineSet(NULL);
+    BootstrapSpriteTextLine(&a, 1, 2, 12, 8);
+    BootstrapSpriteLine(&b, 1, 2, 12, 8);
+    BootstrapSpriteTextLineSet(&GrLine);
+    for (i = 0; i < 16 * 16; i++)
+    {
+        if (a_pixels[i])
+            drawn++;
+        if (a_pixels[i] != b_pixels[i])
+            result = 2;
+    }
+    if (!drawn)
+        result = 3;
+    Free(a_pixels);
+    Free(b_pixels);
+    return result;
 }

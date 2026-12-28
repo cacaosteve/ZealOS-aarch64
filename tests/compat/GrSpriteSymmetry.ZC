@@ -52,7 +52,11 @@ I64 GrSpriteSymmetryChecks()
     dc->color.c0 = 12;
     // Sprite3 writes indexed pixels into the CDC bitmap; keep these assertions
     // independent of the live scanout and the shell window's position.
+    // Stock GrPlot routes screen-flagged CDCs to their window. Temporarily
+    // use off-screen routing when checking this test buffer itself.
+    dc->flags &= ~DCF_SCREEN_BITMAP;
     GrPlot(dc, 700, 550);
+    dc->flags |= DCF_SCREEN_BITMAP;
     if (GrSpriteSymmetryPixel(dc, 700, 550) != 12)
         return 98;
     dc->body[550 * dc->width_internal + 700] = 0;
@@ -75,7 +79,7 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 32, &y1, sizeof(I32));
     move_code = 4;
     MemCopy(records + 36, &move_code, sizeof(U8));
-    Sprite3(dc, 400, 300, 0, records);
+    Sprite3Aligned(dc, 400, 300, 0, records);
     if (GrSpriteSymmetryPixel(dc, 420, 500) != 12 ||
             GrSpriteSymmetryPixel(dc, 421, 500) != 12 ||
             GrSpriteSymmetryPixel(dc, 580, 500) != 12 ||
@@ -179,7 +183,7 @@ I64 GrSpriteSymmetryChecks()
 
     color = 12;
     screen_color = ZcFbGraphColor(color) & 0x00FFFFFF;
-    Sprite3(dc, 400, 300, 0, records);
+    Sprite3Aligned(dc, 400, 300, 0, records);
     if (GrSpriteSymmetryPixel(dc, 420, 330) != color ||
             GrSpriteSymmetryPixel(dc, 580, 330) != color)
         return 2;
@@ -268,14 +272,14 @@ I64 GrSpriteSymmetryChecks()
     GrRect(dc, 420, 320, 1, 1);
     dc->color.c0 = 12;
     dc->lighting = NULL;
-    Sprite3(dc, 400, 300, 0, records);
+    Sprite3Aligned(dc, 400, 300, 0, records);
     dc->lighting = &DCLighting;
     if (dc->body[320 * dc->width_internal + 420] == source_pixel ||
             dc->body[320 * dc->width_internal + 580] != mirror_pixel)
         return 13;
     if (!DCDepthBufAlloc(dc))
         return 12;
-    Sprite3(dc, 400, 300, 0, records);
+    Sprite3Aligned(dc, 400, 300, 0, records);
     if (dc->depth_buf[320 * dc->width_internal + 420] != 300)
         return 14;
     x2 = 100;
@@ -284,7 +288,7 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 32, &x2, sizeof(I32));
     x2 = 300;
     MemCopy(records + 44, &x2, sizeof(I32));
-    Sprite3(dc, 400, 300, 0, records);
+    Sprite3Aligned(dc, 400, 300, 0, records);
     source_pixel = dc->depth_buf[320 * dc->width_internal + 420];
     if (source_pixel < 190 || source_pixel > 210)
         return 15;
@@ -292,14 +296,14 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 20, &x2, sizeof(I32));
     MemCopy(records + 32, &x2, sizeof(I32));
     MemCopy(records + 44, &x2, sizeof(I32));
-    Sprite3(dc, 400, 300, 0, records);
+    Sprite3Aligned(dc, 400, 300, 0, records);
     if (dc->depth_buf[320 * dc->width_internal + 420] != 50)
         return 16;
     x2 = 200;
     MemCopy(records + 20, &x2, sizeof(I32));
     MemCopy(records + 32, &x2, sizeof(I32));
     MemCopy(records + 44, &x2, sizeof(I32));
-    Sprite3(dc, 400, 300, 0, records);
+    Sprite3Aligned(dc, 400, 300, 0, records);
     if (dc->depth_buf[320 * dc->width_internal + 420] != 50)
         return 17;
 
@@ -340,7 +344,7 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 57, &sides, sizeof(I32));
     sides = 2;
     MemCopy(records + 61, &sides, sizeof(I32));
-    Sprite3(dc, 400, 300, 5, records);
+    Sprite3Aligned(dc, 400, 300, 5, records);
     if (dc->depth_buf[320 * dc->width_internal + 420] != 30)
         return 18;
 
@@ -388,7 +392,7 @@ I64 GrSpriteSymmetryChecks()
     for (scan_y = 501; scan_y < 530; scan_y++)
         for (scan_x = 601; scan_x < 630; scan_x++)
             dc->depth_buf[scan_y * dc->width_internal + scan_x] = I32_MAX;
-    Sprite3(dc, 400, 300, 0, records);
+    Sprite3Aligned(dc, 400, 300, 0, records);
     for (scan_y = 501; scan_y < 530; scan_y++)
         for (scan_x = 601; scan_x < 630; scan_x++)
             if (dc->depth_buf[scan_y * dc->width_internal + scan_x] != 60)
@@ -423,7 +427,7 @@ I64 GrSpriteSymmetryChecks()
     sides = 2;
     MemCopy(records + 60, &sides, sizeof(I32));
     dc->depth_buf[110 * dc->width_internal] = I32_MAX;
-    Sprite3(dc, 0, 100, 0, records);
+    Sprite3Aligned(dc, 0, 100, 0, records);
     source_pixel = dc->depth_buf[110 * dc->width_internal];
     if (source_pixel < 173 || source_pixel > 177)
         return 21;
@@ -458,7 +462,7 @@ I64 GrSpriteSymmetryChecks()
     sides = 2;
     MemCopy(records + 60, &sides, sizeof(I32));
     dc->depth_buf[0 * dc->width_internal + 110] = I32_MAX;
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     source_pixel = dc->depth_buf[110];
     if (source_pixel < 223 || source_pixel > 227)
         return 22;
@@ -499,7 +503,7 @@ I64 GrSpriteSymmetryChecks()
     DCDepthBufReset(dc);
     dc->color.c0 = 12;
     dc->lighting = NULL;
-    Sprite3(dc, 400, 300, 0, records);
+    Sprite3Aligned(dc, 400, 300, 0, records);
     if (dc->body[350 * dc->width_internal + 440] == source_pixel ||
             dc->body[350 * dc->width_internal + 560] != mirror_pixel)
         return 19;
@@ -543,10 +547,11 @@ I64 GrSpriteSymmetryChecks()
             dc->body[scan_y * dc->width_internal + scan_x] = 0;
             dc->depth_buf[scan_y * dc->width_internal + scan_x] = I32_MAX;
         }
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     if (!dc->body[275 * dc->width_internal + 158])
         return 23;
 
+    SpriteProjectiveSet(dc,TRUE); // Exercise the optional ARM64 extension.
     // Projective line clipping below is asserted against the live scanout;
     // the preceding mesh probes deliberately used the private CDC bitmap.
     dc->flags |= DCF_SCREEN_BITMAP | DCF_ON_TOP;
@@ -608,7 +613,7 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 9, &y1, sizeof(I32));
     MemCopy(records + 13, &x2, sizeof(I32));
     MemCopy(records + 17, &y2, sizeof(I32));
-    Sprite3(dc, 0, 0, 10, records);
+    Sprite3Aligned(dc, 0, 0, 10, records);
     if (GrSpriteSymmetryScanoutPixel(50, 100) != screen_color ||
             GrSpriteSymmetryScanoutPixel(120, 100) != ZcFbGraphColor(0))
         return 32;
@@ -633,7 +638,7 @@ I64 GrSpriteSymmetryChecks()
     x2 = 200; y2 = 400;
     MemCopy(records + 25, &x2, sizeof(I32));
     MemCopy(records + 29, &y2, sizeof(I32));
-    Sprite3(dc, 0, 0, 10, records);
+    Sprite3Aligned(dc, 0, 0, 10, records);
     if (GrSpriteSymmetryScanoutPixel(50, 100) != screen_color ||
             GrSpriteSymmetryScanoutPixel(100, 150) != screen_color ||
             GrSpriteSymmetryScanoutPixel(120, 100) != ZcFbGraphColor(0))
@@ -693,7 +698,7 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 9, &y1, sizeof(I32));
     MemCopy(records + 13, &x2, sizeof(I32));
     MemCopy(records + 17, &y2, sizeof(I32));
-    Sprite3(dc, 0, 0, 10, records);
+    Sprite3Aligned(dc, 0, 0, 10, records);
     if (dc->body[250 * dc->width_internal + 50] != 12)
         return 36;
     if (GrSpriteSymmetryScanoutPixel(50, 200) != screen_color)
@@ -739,7 +744,7 @@ I64 GrSpriteSymmetryChecks()
             &line_x1, &line_y1, &line_x2, &line_y2);
     if (polygon_line_result != 1 || line_x1 != 0 || line_x2 != 799)
         return 41;
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     polygon_found = FALSE;
     for (scan_y = 0; scan_y < 600 && !polygon_found; scan_y++)
         if (GrSpriteSymmetryPixel(dc, 400, scan_y) == 12)
@@ -794,7 +799,7 @@ I64 GrSpriteSymmetryChecks()
     dc->color.c0 = 12;
     spline_pixels = SpriteBSpline0(dc, 0, 0, records + 1,
             SPT_BSPLINE2, TRUE, 0, 480000, FALSE,
-            0, 0, 0, 0);
+            0, 0, 0, 0, 4);
     if (spline_pixels <= 0)
         return 47;
     polygon_found = FALSE;
@@ -811,7 +816,7 @@ I64 GrSpriteSymmetryChecks()
             dc->body[scan_y * dc->width_internal + scan_x] = 0;
     dc->flags |= DCF_SCREEN_BITMAP | DCF_ON_TOP;
     dc->color.c0 = 12;
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     polygon_found = FALSE;
     for (scan_y = 150; scan_y <= 260 && !polygon_found; scan_y++)
         for (scan_x = 380; scan_x <= 420 && !polygon_found; scan_x++)
@@ -847,7 +852,7 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 17, &y2, sizeof(I32));
     ellipse_angle_bits = 0;
     MemCopy(records + 25, &ellipse_angle_bits, sizeof(U64));
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     polygon_found = FALSE;
     for (scan_y = 280; scan_y <= 500 && !polygon_found; scan_y++)
         for (scan_x = 250; scan_x <= 550 && !polygon_found; scan_x++)
@@ -878,7 +883,7 @@ I64 GrSpriteSymmetryChecks()
     dc->color.c0 = 12;
     ellipse_angle_bits = 0x3FE921FB54442D18; // pi/4
     MemCopy(records + 25, &ellipse_angle_bits, sizeof(U64));
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     rotated_ellipse_scanout_pixels = 0;
     for (scan_y = 0; scan_y < 600; scan_y++)
         for (scan_x = 0; scan_x < 800; scan_x++)
@@ -907,7 +912,7 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 5, &x1, sizeof(I32));
     MemCopy(records + 9, &y1, sizeof(I32));
     MemCopy(records + 13, &x2, sizeof(I32));
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     polygon_found = FALSE;
     for (scan_y = 100; scan_y <= 400 && !polygon_found; scan_y++)
         for (scan_x = 80; scan_x <= 240 && !polygon_found; scan_x++)
@@ -947,7 +952,7 @@ I64 GrSpriteSymmetryChecks()
     if (polygon_line_result != 1 || line_x1 != 0 || line_x2 < 632 ||
             line_x2 > 634 || line_y2 < 188 || line_y2 > 193)
         return 52;
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     arrow_pixels = 0;
     for (scan_y = 150; scan_y <= 250; scan_y++)
         for (scan_x = 0; scan_x <= 650; scan_x++)
@@ -1007,7 +1012,7 @@ I64 GrSpriteSymmetryChecks()
             dc->body[scan_y * dc->width_internal + scan_x] = 0;
             dc->depth_buf[scan_y * dc->width_internal + scan_x] = I32_MAX;
         }
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     rotated_body_pixels = 0;
     rotated_scanout_pixels = 0;
     for (scan_y = 0; scan_y < 600; scan_y++)
@@ -1064,7 +1069,7 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 57, &sides, sizeof(I32));
     sides = 2;
     MemCopy(records + 61, &sides, sizeof(I32));
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     if (dc->body[70 * dc->width_internal + 110] != 12)
         return 241;
     if (dc->depth_buf[70 * dc->width_internal + 110] != 5)
@@ -1097,7 +1102,7 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 37, &x1, sizeof(I32));
     MemCopy(records + 41, &y1, sizeof(I32));
     MemCopy(records + 45, &z1, sizeof(I32));
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     if (dc->body[100 * dc->width_internal + 50] != 12)
         return 251;
     if (dc->depth_buf[100 * dc->width_internal + 50] == I32_MAX)
@@ -1129,7 +1134,7 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 37, &x1, sizeof(I32));
     MemCopy(records + 41, &y1, sizeof(I32));
     MemCopy(records + 45, &z1, sizeof(I32));
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     if (dc->body[60 * dc->width_internal + 500] != 12 ||
             dc->depth_buf[60 * dc->width_internal + 500] == I32_MAX)
         return 253;
@@ -1189,7 +1194,7 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 57, &sides, sizeof(I32));
     sides = 2;
     MemCopy(records + 61, &sides, sizeof(I32));
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     if (dc->body[50 * dc->width_internal + 60] != 12 ||
             dc->depth_buf[50 * dc->width_internal + 60] == I32_MAX)
         return 257;
@@ -1255,7 +1260,7 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 109, &sides, sizeof(I32));
     sides = 5;
     MemCopy(records + 113, &sides, sizeof(I32));
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     if (dc->body[100 * dc->width_internal + 50] ||
             dc->depth_buf[100 * dc->width_internal + 50] != I32_MAX)
         return 26;
@@ -1311,7 +1316,7 @@ I64 GrSpriteSymmetryChecks()
             dc->body[scan_y * dc->width_internal + scan_x] = 0;
             dc->depth_buf[scan_y * dc->width_internal + scan_x] = I32_MAX;
         }
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     if (dc->body[40 * dc->width_internal + 40] != 12 ||
             dc->body[40 * dc->width_internal + 42] != 13 ||
             dc->body[42 * dc->width_internal + 40] != 14 ||
@@ -1320,7 +1325,8 @@ I64 GrSpriteSymmetryChecks()
     projective_text_pixels = 0;
     for (scan_y = 80; scan_y < 96; scan_y++)
         for (scan_x = 160; scan_x < 176; scan_x++)
-            if (dc->body[scan_y * dc->width_internal + scan_x] == 15)
+            // The preceding bitmap restores the active CDC color (12).
+            if (dc->body[scan_y * dc->width_internal + scan_x] == 12)
                 projective_text_pixels++;
     if (projective_text_pixels < 8)
         return 260;
@@ -1373,7 +1379,7 @@ I64 GrSpriteSymmetryChecks()
     type = SPT_TRANSFORM_OFF;
     MemCopy(records + 26, &type, sizeof(U8));
     dc->flags |= DCF_SCREEN_BITMAP | DCF_ON_TOP;
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     if (dc->body[100 * dc->width_internal + 100] != 4 ||
             dc->body[100 * dc->width_internal + 250] != 5 ||
             dc->body[100 * dc->width_internal + 300] != 6 ||
@@ -1413,7 +1419,7 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 9, &y1, sizeof(I32));
     type = SPT_TRANSFORM_OFF;
     MemCopy(records + 13, &type, sizeof(U8));
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     for (scan_y = 96; scan_y <= 104; scan_y++)
         for (scan_x = 70; scan_x <= 160; scan_x++)
             if (dc->body[scan_y * dc->width_internal + scan_x])
@@ -1422,7 +1428,7 @@ I64 GrSpriteSymmetryChecks()
     // The same SPT_PT record is accepted once its homogeneous w is positive.
     x1 = -1;
     MemCopy(records + 5, &x1, sizeof(I32));
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     if (dc->body[100 * dc->width_internal + 150] != 14)
         return 270;
 
@@ -1446,7 +1452,7 @@ I64 GrSpriteSymmetryChecks()
     records[18] = 0x09; // two more, crossing from w<=0 to w>0
     type = SPT_TRANSFORM_OFF;
     MemCopy(records + 19, &type, sizeof(U8));
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     if (dc->body[100 * dc->width_internal + 150] != 14 ||
             dc->body[100 * dc->width_internal + 100] != 14 ||
             dc->body[100 * dc->width_internal + 83] != 14)
@@ -1494,7 +1500,7 @@ I64 GrSpriteSymmetryChecks()
     MemCopy(records + 15, &type, sizeof(U8));
     if (!(SpriteTypeMask(records) & (1 << SPT_TEXT_BOX)))
         return 264;
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     if (GrSpriteSymmetryScanoutPixel(320, 163) != ZcFbGraphColor(15))
         return 265;
 
@@ -1524,7 +1530,7 @@ I64 GrSpriteSymmetryChecks()
     // Use a color absent from the ordinary white terminal text so scanout
     // cannot satisfy this check from the live shell beneath the test region.
     dc->color.c0 = 14;
-    Sprite3(dc, 0, 0, 0, records);
+    Sprite3Aligned(dc, 0, 0, 0, records);
     projective_diamond_pixels = 0;
     for (scan_y = 140; scan_y <= 240; scan_y++)
         for (scan_x = 280; scan_x <= 450; scan_x++)
@@ -1534,6 +1540,7 @@ I64 GrSpriteSymmetryChecks()
     if (projective_diamond_pixels < 8)
         return 267;
 
+    SpriteProjectiveSet(dc,FALSE);
     DCDel(dc);
     Free(records);
     return 0x2a;

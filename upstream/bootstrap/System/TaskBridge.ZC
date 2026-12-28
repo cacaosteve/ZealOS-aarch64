@@ -1,6 +1,7 @@
 // ARM64 bootstrap bindings for the single-CPU, cooperative subset of the
 // signatures in pinned Kernel/KTask.ZC and Kernel/Sched.ZC. The original
 // x86 assembly scheduler and task startup are not loaded here.
+#define ARM64_TASKBRIDGE_TEXTBASE 1
 #define BIBLE_FILENAME "::/Misc/Bible.TXT"
 // Pinned Message.ZC spells the x86 interrupt-mask instruction without a
 // semicolon. Preserve its queue critical section through the IF bit mapping.
@@ -54,7 +55,7 @@ I64 ParseKeyWord(CCompCtrl *cc)
 		return tmph->user_data0;
 	return -1;
 }
-extern U0 Sprite3(CDC *dc, I64 x, I64 y, I64 z, U8 *sprite);
+extern U0 Sprite3Aligned(CDC *dc, I64 x, I64 y, I64 z, U8 *sprite);
 extern Bool GrPlot3B(CDC *dc, I64 x, I64 y, I64 z);
 // Verbatim Option / OptionGet bodies from pinned Compiler/CMisc.ZC.
 Bool Option(I64 num, Bool val)
@@ -77,6 +78,8 @@ extern CCountsGlobals counts;
 // Kernel/KGlobals normally owns the shared debugger state. DolDoc's code tools
 // read the last compiler error location through this structure.
 CDebugGlobals debug;
+CDevGlobals dev; // Pinned KGlobals.ZC shared device inventory for staged system loads.
+CDoc *(*fp_doc_put)(CTask *task=NULL);
 // Kernel/KGlobals normally owns the timezone adjustment used by date
 // formatting and time-based applications. Keep that shared ARM64 source
 // global available to pinned programs such as TimeClock.
@@ -251,6 +254,9 @@ extern Bool ZcClassMetaField(U8 *class_name, I64 index,
 extern Bool ZcMouseStateUpdate(I64 x, I64 y, I64 text_x, I64 text_y,
                                I64 now_ns);
 extern Bool ZcMouseButtonsUpdate(Bool left, Bool right);
+// KernelA defines the type; MakeSystem loads this bridge before KernelC
+// publishes the corresponding global, which is defined below in this file.
+extern CMouseStateGlobals mouse;
 extern U0 BootstrapMouseHardSample(I64 sample, I64 now_ns);
 extern Bool BootstrapCtrlInputSubmit(CTask *task, I64 sample, I64 now_ns);
 extern CMouseStateGlobals *ZcActiveMouseGlobals();
@@ -428,7 +434,14 @@ public U8 *StrNew(U8 *source, CTask *mem_task=NULL)
     return result;
 }
 U0 StrCopy(U8 *dest, U8 *source)
-{
+{//Keep the task bridge's local implementation available to its own callers.
+    if (!dest)
+        return;
+    if (!source)
+    {
+        *dest = 0;
+        return;
+    }
     MemCopy(dest, source, BootstrapStrLen(source) + 1);
 }
 // Pinned Job.ZC jobs and source strings must outlive their submitter. Keep
@@ -1155,6 +1168,11 @@ I64 Lex(CCompCtrl *cc)
 
     if (!cc)
         return 0;
+    // Stock LexCharGet callers can put their last byte back before asking
+    // Lex() to tokenize it.  The bootstrap lexer reads directly from the
+    // source buffer, so rewind that single byte here.
+    if (Btr(&cc->flags, CCf_USE_LAST_U16) && cc->cur_buf_ptr)
+        cc->cur_buf_ptr--;
     Free(cc->cur_str);
     cc->cur_str = NULL;
     ptr = cc->cur_buf_ptr;
@@ -1237,6 +1255,62 @@ I64 Lex(CCompCtrl *cc)
     cc->cur_buf_ptr = ptr + 1;
     return cc->token = ch;
 }
+public I64 LexCharGet(CCompCtrl *cc)
+{//Bootstrap raw-byte reader with stock's one-character putback contract.
+    U8 *ptr;
+
+    if (!cc)
+        return 0;
+    if (Btr(&cc->flags, CCf_USE_LAST_U16))
+        return cc->last_U16;
+    ptr = cc->cur_buf_ptr;
+    if (!ptr || !*ptr)
+    {
+        cc->last_U16 = 0;
+        return 0;
+    }
+    cc->last_U16 = *ptr++;
+    cc->cur_buf_ptr = ptr;
+    return cc->last_U16;
+}
+public U0 LexAttachDoc(CCompCtrl *cc, CLexFile *tmpf=NULL, CDoc *doc=NULL,
+                      U8 *abs_filename=NULL, CDocEntry *doc_e=NULL, I64 col=0)
+{//Default DolDoc attach path; custom frames/files need the full stock lexer.
+    if (!cc || !doc || tmpf || abs_filename || doc_e || col)
+        throw('Lex');
+    ArmLexAttachDoc(cc, doc);
+}
+public U8 *LexFirstRemove(CCompCtrl *cc, U8 *marker, I64 *_len=NULL)
+{//Read through (but leave pending) the first marker, matching stock LexFirstRemove.
+    U8 *start, *ptr, *scan, *result;
+    I64 i, len = 0;
+
+    if (!cc || !marker || !cc->cur_buf_ptr)
+    {
+        if (_len) *_len = 0;
+        return StrNew("");
+    }
+    start = ptr = cc->cur_buf_ptr;
+    while (*ptr)
+    {
+        scan = marker;
+        while (*scan && *scan != *ptr)
+            scan++;
+        if (*scan)
+            break;
+        ptr++;
+        len++;
+    }
+    result = MAlloc(len + 1);
+    for (i = 0; i < len; i++)
+        result[i] = start[i];
+    result[len] = 0;
+    // Unlike stock LexCharGet, the minimal bootstrap Lex reads directly from
+    // cur_buf_ptr. Leave the marker there so the next Lex returns it.
+    cc->cur_buf_ptr = ptr;
+    if (_len) *_len = len;
+    return result;
+}
 U8 *LexExtStr(CCompCtrl *cc, I64 *_size=NULL, Bool lex_next=TRUE)
 {//Combine adjacent TK_STR tokens; DocPlain tag args.
     U8 *st;
@@ -1307,6 +1381,139 @@ I64 LexExpressionI64(CCompCtrl *cc)
         Lex(cc);
     }
     return res * neg;
+}
+public F64 LexExpressionF64(CCompCtrl *cc)
+{//Bootstrap numeric literal parser; arbitrary stock expression evaluation remains unavailable.
+    U8 *ptr;
+    F64 value = 0, place = 0.1, sign = 1;
+    I64 ch;
+    Bool decimal = FALSE;
+
+    if (!cc)
+        return 0;
+    if (cc->token == '-')
+    {
+        sign = -1;
+        Lex(cc);
+    }
+    else if (cc->token == '+')
+        Lex(cc);
+    if (cc->token == TK_I64)
+        value = ToF64(cc->cur_i64);
+    else if (cc->token != '.')
+        throw('Lex');
+    if (cc->token == '.')
+    {
+        ptr = cc->cur_buf_ptr;
+        decimal = TRUE;
+    }
+    else
+        ptr = cc->cur_buf_ptr;
+    if (cc->token == TK_I64 && ptr && *ptr == '.')
+    {
+        ptr++;
+        decimal = TRUE;
+    }
+    if (decimal)
+    {
+        if ('0' <= *ptr <= '9')
+        {
+            do
+            {
+                value += ToF64(*ptr - '0') * place;
+                place *= 0.1;
+                ptr++;
+            }
+            while ('0' <= *ptr <= '9');
+        }
+        else if (cc->token == '.')
+            throw('Lex');
+        cc->cur_buf_ptr = ptr;
+    }
+    Lex(cc);
+    return value * sign;
+}
+public CD2I32 *LexD2I32(CCompCtrl *cc, CD2I32 *p)
+{//Parse the stock sprite/editor two-coordinate form using the bootstrap lexer.
+    if (!cc || !p || cc->token != '(')
+        throw('Lex');
+    Lex(cc);
+    p->x = LexExpressionI64(cc);
+    if (cc->token != ',') throw('Lex');
+    Lex(cc);
+    p->y = LexExpressionI64(cc);
+    if (cc->token != ')') throw('Lex');
+    Lex(cc);
+    return p;
+}
+public CD3I32 *LexD3I32(CCompCtrl *cc, CD3I32 *p)
+{//Parse the stock sprite/editor three-coordinate form using the bootstrap lexer.
+    if (!cc || !p || cc->token != '(')
+        throw('Lex');
+    Lex(cc);
+    p->x = LexExpressionI64(cc);
+    if (cc->token != ',') throw('Lex');
+    Lex(cc);
+    p->y = LexExpressionI64(cc);
+    if (cc->token != ',') throw('Lex');
+    Lex(cc);
+    p->z = LexExpressionI64(cc);
+    if (cc->token != ')') throw('Lex');
+    Lex(cc);
+    return p;
+}
+public U0 LexExcept(CCompCtrl *cc, U8 *str=NULL)
+{//Bootstrap parser error boundary; stock's interactive source-location reporting is later work.
+    if (cc)
+        cc->error_count++;
+    if (str)
+        Print("%s", str);
+    throw('Compiler');
+}
+U0 LexBackupLastChar(CCompCtrl *cc)
+{//Pinned Compiler/LexLib.ZC token-stream save-point helper.
+    CLexFile *file = cc->lex_include_stack;
+
+    file->buf_ptr = cc->cur_buf_ptr;
+    if (cc->flags & CCF_USE_LAST_U16)
+    {
+        file->last_U16 = cc->last_U16;
+        cc->flags &= ~CCF_USE_LAST_U16;
+    }
+    else
+        file->last_U16 = 0;
+}
+public U0 LexPush(CCompCtrl *cc)
+{//Create a token-stream save point, matching pinned Compiler/LexLib.ZC.
+    CLexFile *file;
+
+    LexBackupLastChar(cc);
+    if (cc->lex_include_stack->last_U16)
+        cc->flags |= CCF_USE_LAST_U16;
+    file = MAllocIdent(cc->lex_include_stack);
+    file->next = cc->lex_parse_stack;
+    cc->lex_parse_stack = file;
+}
+public U0 LexPopRestore(CCompCtrl *cc)
+{//Restore a token-stream save point, matching pinned Compiler/LexLib.ZC.
+    CLexFile *file = cc->lex_parse_stack;
+
+    cc->cur_buf_ptr = file->buf_ptr;
+    if (cc->last_U16 = file->last_U16)
+        cc->flags |= CCF_USE_LAST_U16;
+    else
+        cc->flags &= ~CCF_USE_LAST_U16;
+    MemCopy(cc->lex_include_stack(U8 *) + sizeof(U8 *),
+            file(U8 *) + sizeof(U8 *), sizeof(CLexFile) - sizeof(U8 *));
+    cc->lex_parse_stack = file->next;
+    Free(file);
+}
+public U0 LexPopNoRestore(CCompCtrl *cc)
+{//Discard a token-stream save point, matching pinned Compiler/LexLib.ZC.
+    CLexFile *file = cc->lex_parse_stack;
+
+    cc->lex_parse_stack = file->next;
+    Free(file);
 }
 I64 LexExpression(CCompCtrl *cc)
 {
@@ -3144,10 +3351,6 @@ U0 GodWord(I64 bits=17)
 {
     if (bits) {}
 }
-U0 FifoU8Flush(CFifoU8 *f)
-{
-    if (f) {}
-}
 Bool PopUpCancelOk(U8 *header=NULL, U8 *footer=NULL)
 {
     if (header) {}
@@ -3315,8 +3518,16 @@ public Bool DirNew(CDrive *drive, U8 *cur_dir, CDirEntry *tmpde,
     if (!cur_dir || !tmpde || !tmpde->full_name || free_old_chain) {}
     ZcVirtualDrivesInit;
     if (drive != &zc_source_drive)
+    {
+        "File metadata updates are unavailable on this drive.\n";
         return FALSE;
-    return ZcSourceMetaSet(tmpde->full_name, tmpde->attr, tmpde->datetime);
+    }
+    if (!ZcSourceMetaSet(tmpde->full_name, tmpde->attr, tmpde->datetime))
+    {
+        "File metadata update failed.\n";
+        return FALSE;
+    }
+    return TRUE;
 }
 Bool Drive(U8 drv_let=0)
 {//Select a virtual source/RAM volume or the bounded RedSea volume.
@@ -3502,6 +3713,10 @@ U0 FindWiz()
 // text-plane constants declared below so the forward CDC stub can use it.
 U8 bootstrap_graphics_pixels[800 * 600];
 CDC bootstrap_graphics_dc;
+CDC *BootstrapGraphicsDC()
+{//The sprite module loads before this global is defined; resolve it here.
+    return &bootstrap_graphics_dc;
+}
 I64 bootstrap_graphics_r[16];
 Bool bootstrap_graphics_dc_defaults_ready;
 CBGR24 bootstrap_graphics_std_palette[COLORS_NUM] = {
@@ -3521,6 +3736,7 @@ U8 bootstrap_mesh_pixels[800 * 600];
 CTask *bootstrap_mesh_owners[800 * 600];
 I64 bootstrap_mesh_overlay_clear = FALSE;
 Bool bootstrap_foreground_ready;
+Bool bootstrap_foreground_clear_pending;
 I32 bootstrap_graphics_depth_pixels[800 * 600];
 I64 bootstrap_graphics_depth_width;
 I64 bootstrap_graphics_depth_height;
@@ -4004,6 +4220,18 @@ U16 bootstrap_win_z_buf[TEXT_COLS * TEXT_ROWS];
 // Pixel-granularity visibility lets CDC graphics preserve partial-cell
 // overlaps even though the text plane still clips at 8x8 cell boundaries.
 U16 bootstrap_win_pixel_z_buf[800 * 600];
+U16 *BootstrapWindowPixelZBuffer()
+{
+    return bootstrap_win_pixel_z_buf;
+}
+U8 *BootstrapMeshPixels()
+{
+    return bootstrap_mesh_pixels;
+}
+CTask **BootstrapMeshOwners()
+{
+    return bootstrap_mesh_owners;
+}
 // ZealOS's GrUpdateTasks tests bitmap bit `win_z_num` directly; bit zero is
 // reserved, so the bridge needs one extra bit beyond the window count.
 U16 bootstrap_win_uncovered[(BOOTSTRAP_WIN_MAX + 16) / 16];
@@ -4524,6 +4752,12 @@ char_bmp_alpha_numeric_no_at[16] =
     0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
     0, 0, 0, 0, 0, 0, 0, 0
 },
+char_bmp_word[16] =
+{
+    0, 0x03FF0080, 0x87FFFFFE, 0x07FFFFFE,
+    0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
+    0, 0, 0, 0, 0, 0, 0, 0
+},
 char_bmp_non_eol[16] =
 {
     0xFFFFDBFE, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
@@ -4890,6 +5124,7 @@ U0 TextRect(I64 left, I64 right, I64 top, I64 bottom, I64 cell)
 }
 extern U0 BootstrapCtrlsUpdate(CTask *task);
 extern U0 WinZBufUpdate();
+extern U0 ZcStockStartOSMark(I64 marker);
 U0 WinDerivedValsUpdate(CTask *task)
 {
     if (!task)
@@ -4907,12 +5142,15 @@ U0 WinDerivedValsUpdate(CTask *task)
 }
 U0 TaskDerivedValsUpdate(CTask *task=NULL, Bool update_z_buf=TRUE)
 {//Single-CPU bridge equivalent of Kernel/KTask.ZC's derived task update.
+    ZcStockStartOSMark(100);
     if (!task)
         task = Fs;
     if (!TaskValidate(task))
         return;
     WinDerivedValsUpdate(task);
+    ZcStockStartOSMark(101);
     BootstrapCtrlsUpdate(task);
+    ZcStockStartOSMark(102);
     // This bridge has no semaphore worker; rebuild the software z-buffer
     // directly when a visible task's geometry can affect the next frame.
     if (update_z_buf && Bt(&task->display_flags, DISPLAYf_SHOW) &&
@@ -4961,6 +5199,18 @@ U0 TaskQueueRemove(CTask *task)
 }
 Bool WinInside(I64 x, I64 y, CTask *task=NULL, I64 border=0)
 {//Match Kernel/Display.ZC's pixel hit-test for a visible task window.
+    I64 trace_input = 2000000 + (kbd.scan_code & 0xffff);
+    if (Bt(kbd.down_bitmap, SC_GUI))
+        trace_input += 65536;
+    if (Bt(kbd.down_bitmap, SC_CTRL))
+        trace_input += 131072;
+    if (mouse.lb)
+        trace_input += 262144;
+    if (mouse.rb)
+        trace_input += 524288;
+    if (mouse.has_wheel)
+        trace_input += 1048576;
+    ZcStockStartOSMark(trace_input);
     if (!task)
         task = Fs;
     if (TaskValidate(task) && Bt(&task->display_flags, DISPLAYf_SHOW))
@@ -4969,8 +5219,9 @@ Bool WinInside(I64 x, I64 y, CTask *task=NULL, I64 border=0)
             border = 0;
         if (task->pix_left - border <= x <= task->pix_right + border &&
             task->pix_top - border <= y <= task->pix_bottom + border)
-            return TRUE;
+            { ZcStockStartOSMark(201); return TRUE; }
     }
+    ZcStockStartOSMark(202);
     return FALSE;
 }
 Bool BootstrapGraphPixelAt(CDC *dc, I64 x, I64 y, Bool screen_mapped)
@@ -5108,6 +5359,15 @@ I64 sprite_debug_mesh_target_top = 0;
 I64 sprite_debug_mesh_target_bottom = 0;
 I64 sprite_debug_mesh_target_scroll_x = 0;
 I64 sprite_debug_mesh_target_scroll_y = 0;
+// Per-pixel mesh diagnostics are opt-in because this callback runs for every
+// accepted screen pixel. SpriteRaster asks through a function so this bridge
+// remains the owner of the flag before the graphics source is loaded.
+Bool sprite_debug_mesh_enabled = FALSE;
+Bool sprite_debug_mesh_raster_active = FALSE;
+Bool BootstrapSpriteMeshDebugEnabled()
+{
+    return sprite_debug_mesh_enabled;
+}
 Bool BootstrapSpriteMeshPixel(CDC *dc, I64 x, I64 y, I64 color)
 {//Keep source mesh pixels in the staged screen CDC for the final presenter.
     CTask *task;
@@ -5124,25 +5384,28 @@ Bool BootstrapSpriteMeshPixel(CDC *dc, I64 x, I64 y, I64 color)
     index = y * dc->width_internal + x;
     bootstrap_mesh_pixels[index] = color & 0xff;
     bootstrap_mesh_owners[index] = task;
-    sprite_debug_mesh_buffer_valid++;
-    if (color & 0xff)
-        sprite_debug_mesh_buffer_nonzero++;
-    sprite_debug_mesh_buffer_last_color = color & 0xff;
-    sprite_debug_mesh_target_dc_is_bootstrap = dc == &bootstrap_graphics_dc;
-    sprite_debug_mesh_target_body_is_graphics =
-            dc->body == bootstrap_graphics_pixels;
-    sprite_debug_mesh_target_body_is_foreground =
-            dc->body == bootstrap_foreground_pixels;
-    sprite_debug_mesh_target_last_x = x;
-    sprite_debug_mesh_target_last_y = y;
-    sprite_debug_mesh_target_last_pixel = dc->body[index];
-    sprite_debug_mesh_target_last_index = index;
-    sprite_debug_mesh_target_left = task->pix_left;
-    sprite_debug_mesh_target_right = task->pix_right;
-    sprite_debug_mesh_target_top = task->pix_top;
-    sprite_debug_mesh_target_bottom = task->pix_bottom;
-    sprite_debug_mesh_target_scroll_x = task->scroll_x;
-    sprite_debug_mesh_target_scroll_y = task->scroll_y;
+    if (sprite_debug_mesh_raster_active)
+    {
+        sprite_debug_mesh_buffer_valid++;
+        if (color & 0xff)
+            sprite_debug_mesh_buffer_nonzero++;
+        sprite_debug_mesh_buffer_last_color = color & 0xff;
+        sprite_debug_mesh_target_dc_is_bootstrap = dc == &bootstrap_graphics_dc;
+        sprite_debug_mesh_target_body_is_graphics =
+                dc->body == bootstrap_graphics_pixels;
+        sprite_debug_mesh_target_body_is_foreground =
+                dc->body == bootstrap_foreground_pixels;
+        sprite_debug_mesh_target_last_x = x;
+        sprite_debug_mesh_target_last_y = y;
+        sprite_debug_mesh_target_last_pixel = dc->body[index];
+        sprite_debug_mesh_target_last_index = index;
+        sprite_debug_mesh_target_left = task->pix_left;
+        sprite_debug_mesh_target_right = task->pix_right;
+        sprite_debug_mesh_target_top = task->pix_top;
+        sprite_debug_mesh_target_bottom = task->pix_bottom;
+        sprite_debug_mesh_target_scroll_x = task->scroll_x;
+        sprite_debug_mesh_target_scroll_y = task->scroll_y;
+    }
     return TRUE;
 }
 extern Bool GrPlot(CDC *dc=gr.dc, I64 x=0, I64 y=0);
@@ -5286,7 +5549,7 @@ public Bool GrRect3(CDC *dc=gr.dc, I64 x, I64 y, I64 z,
         MemCopy(rect + 8, &y1, sizeof(I32));
         MemCopy(rect + 12, &x2, sizeof(I32));
         MemCopy(rect + 16, &y2, sizeof(I32));
-        Sprite3(dc, x, y, z, rect);
+        Sprite3Aligned(dc, x, y, z, rect);
         return TRUE;
     }
     if (!dc->depth_buf)
@@ -5459,8 +5722,8 @@ public U0 GrBorder(CDC *dc=gr.dc, I64 x1, I64 y1, I64 x2, I64 y2)
     GrLine(dc, x2, y2, x1, y2);
     GrLine(dc, x1, y2, x1, y1);
 }
-Bool GrLine(CDC *dc, I64 x1, I64 y1, I64 x2, I64 y2,
-            I64 step, I64 start)
+Bool GrLine(CDC *dc=gr.dc, I64 x1, I64 y1, I64 x2, I64 y2,
+            I64 step=1, I64 start=0)
 {
     CTask *task;
     I64 left, top, right, bottom, thick, line_shift, dx, dy, line_step, task_z;
@@ -5968,6 +6231,10 @@ U0 BootstrapWinRaise(CTask *task, CTask *root)
                 previous->next_task = task;
                 next->last_task = task;
             }
+            // GrUpdateTasks refreshes the z-buffer when this semaphore is
+            // set. A ring raise changes window stacking even though no task
+            // was spawned or resized, so request the same stock refresh here.
+            LBts(&sys_semas[SEMA_UPDATE_WIN_Z_BUF], 0);
         }
     }
     if (!(task->win_inhibit & (1 << WIf_SELF_FOCUS)))
@@ -7329,24 +7596,41 @@ U0 BootstrapForegroundBlot(CDC *dst, CDC *src)
         if (src->body[i] != TRANSPARENT)
             dst->body[i] = src->body[i];
 }
+U0 BootstrapForegroundClearPending()
+{//The stock gr.dc retains direct drawing between compositor frames.
+    if (bootstrap_foreground_clear_pending)
+    {
+        MemSet(bootstrap_foreground_pixels, TRANSPARENT,
+               sizeof(bootstrap_foreground_pixels));
+        bootstrap_foreground_clear_pending = FALSE;
+    }
+}
 Bool BootstrapTryUpstreamGrUpdateScreen()
 {//Use the unchanged full compositor only when its buffers and task graph are live.
     CGrGlobals *active_gr;
     CTask *task, *ode_root;
     I64 i, ode_visited, window_count = 0;
+    ZcStockStartOSMark(300);
     if (bootstrap_force_bridge_frames ||
         !BootstrapCanUseUpstreamGrUpdateTasks() ||
         sys_framebuffer_width != 800 || sys_framebuffer_height != 600 ||
         sys_framebuffer_pitch != 800 * sizeof(U32) ||
-        sys_framebuffer_bpp != 32)
+        sys_framebuffer_bpp != 32) {
+        ZcStockStartOSMark(301);
         return FALSE;
+    }
+    ZcStockStartOSMark(302);
     BootstrapCtrlInputPoll();
+    ZcStockStartOSMark(303);
     BootstrapWinMgrTimingInit();
+    ZcStockStartOSMark(304);
     active_gr = ZcActiveGrGlobals();
     if (!active_gr)
         active_gr = &gr;
     BootstrapGrPackedTablesInit(active_gr);
+    ZcStockStartOSMark(305);
     BootstrapBindGrTaskTables(active_gr);
+    ZcStockStartOSMark(306);
     bootstrap_present_ready = FALSE;
     bootstrap_present_ready = TRUE;
     active_gr->dc = &bootstrap_foreground_dc;
@@ -7365,31 +7649,48 @@ Bool BootstrapTryUpstreamGrUpdateScreen()
     text.fb_alias = bootstrap_present_raw;
     text.buffer_size = sys_framebuffer_pitch * sys_framebuffer_height;
     text.is_fb_busy = FALSE;
+    BootstrapForegroundClearPending();
+    // `gr.dc2` is the per-refresh compositor target in the pinned graphics
+    // layout. Rebuild it from transparent pixels every frame so graphics
+    // drawn by a window that has since closed cannot remain in uncovered
+    // regions after the task-ring redraw.
+    MemSet(bootstrap_graphics_pixels, TRANSPARENT,
+           sizeof(bootstrap_graphics_pixels));
     if (!bootstrap_present_cache_ready)
     {
         MemSet(bootstrap_present_cache, 0xFF, 800 * 600);
         bootstrap_present_cache_ready = TRUE;
     }
     ZcFbShellTextCompose(gr.text_base, TEXT_COLS);
+    ZcStockStartOSMark(307);
     bootstrap_gr_text_updates++;
     WinZBufUpdate();
+    ZcStockStartOSMark(308);
     BootstrapWallpaperApply();
+    ZcStockStartOSMark(309);
     // Draw shown tasks in task-ring order. TextChar still applies per-cell
     // z-buffer clipping, while avoiding a stale uncovered bitmap suppressing
     // every task window in this startup compositor path.
     task = sys_winmgr_task;
     for (i = 0; i < 64; i++)
     {
+        ZcStockStartOSMark(400 + i);
         if (!TaskValidate(task))
             break;
         if (Bt(&task->display_flags, DISPLAYf_SHOW))
         {
+            ZcStockStartOSMark(500 + i);
             if (ZcGrUpdateTaskWin(task))
                 window_count++;
+            ZcStockStartOSMark(600 + i);
         }
+        ZcStockStartOSMark(310 + i);
         task = task->next_task;
         if (task == sys_winmgr_task)
+        {
+            ZcStockStartOSMark(800 + i);
             break;
+        }
     }
     // Preserve ZealOS's ODE update stage for every executive task.
     ode_root = task = cpu_structs[0].executive_task;
@@ -7406,8 +7707,10 @@ Bool BootstrapTryUpstreamGrUpdateScreen()
         ode_visited++;
     }
     while (task && task != ode_root && ode_visited < 64);
+    ZcStockStartOSMark(380);
     if (!ZcGrScreenFullUpdate())
         return FALSE;
+    ZcStockStartOSMark(381);
     bootstrap_gr_fullscreen_active = TRUE;
     bootstrap_upstream_gr_update_screen++;
     bootstrap_gr_screen_updates++;
@@ -7458,6 +7761,9 @@ U0 BootstrapGrUpdateTasks()
     text.fb_alias = sys_framebuffer_addr;
     text.buffer_size = sys_framebuffer_pitch * sys_framebuffer_height;
     text.is_fb_busy = FALSE;
+    BootstrapForegroundClearPending();
+    MemSet(bootstrap_graphics_pixels, TRANSPARENT,
+           sizeof(bootstrap_graphics_pixels));
     if (!bootstrap_present_cache_ready)
     {
         MemSet(bootstrap_present_cache, 0xFF, 800 * 600);

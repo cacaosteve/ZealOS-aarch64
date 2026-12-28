@@ -1,0 +1,16 @@
+// An almost-full slice must not prevent a following small ellipse.
+I64 StockSpriteBudgetHandoffChecks()
+{
+    CDC *dc=DCNew(32,32); U8 *s; I32 f[4],p; I64 n=480000,tail,result=42; F64 angle=0;
+    if (!dc) return 1;
+    s=CAlloc(17+n+25+10); if (!s) {DCDel(dc);return 1;}
+    MemSet(dc->body,0,dc->width_internal*dc->height); dc->color=7;
+    s[0]=SPT_BITMAP; f[0]=0; f[1]=0; f[2]=479999; f[3]=1;
+    MemCopy(s+1,f,16); MemSet(s+17,TRANSPARENT,n); tail=17+n;
+    s[tail]=SPT_ELLIPSE; f[0]=16; f[1]=16; f[2]=4; f[3]=4;
+    MemCopy(s+tail+1,f,16); MemCopy(s+tail+17,&angle,8); tail+=25;
+    s[tail]=SPT_PT; p=31; MemCopy(s+tail+1,&p,4); p=0; MemCopy(s+tail+5,&p,4);
+    Sprite3(dc,0,0,0,s);
+    if (dc->body[31]!=7 || dc->body[16*dc->width_internal+20]!=7) result=2;
+    Free(s); DCDel(dc); return result;
+}

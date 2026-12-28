@@ -2,6 +2,7 @@
 """Test consecutive graphical upgrades and preserved changes on disposable disks."""
 import argparse
 import importlib.util
+import os
 import pathlib
 import shutil
 import sys
@@ -27,6 +28,7 @@ parser.add_argument('--collision', action='store_true', help='check an unknown i
 parser.add_argument('--tamper-slot', action='store_true', help='check modified inactive EFI files are preserved')
 parser.add_argument('--log-id', default='repeat', help='prefix for per-guest logs')
 args = parser.parse_args()
+fw_vars = pathlib.Path(os.environ.get('FW_VARS_IN', '/opt/homebrew/share/qemu/edk2-arm-vars.fd'))
 with tempfile.TemporaryDirectory(prefix='repeat-upgrade-') as name:
     tmp = pathlib.Path(name); disk, var = tmp / 'disk.img', tmp / 'vars.fd'
     for label, source in (('128m', args.legacy), ('1g', args.expanded)):
@@ -44,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix='repeat-upgrade-') as name:
                 collision = tmp / 'tampered.bin'
                 collision.write_bytes(b'modified inactive EFI file must survive\n')
                 subprocess.run(['mcopy', '-o', '-i', str(disk) + '@@1048576', str(collision), '::/ZUBOOTER.ELF'], check=True)
-            shutil.copyfile('/opt/homebrew/share/qemu/edk2-arm-vars.fd', var)
+            shutil.copyfile(fw_vars, var)
             next_upgrade = phase.startswith('upgrade') and int(phase.split('-')[1]) > 0 and args.next_iso
             iso = (args.next_iso.resolve() if next_upgrade else
                    args.iso.resolve() if phase.startswith('upgrade') else

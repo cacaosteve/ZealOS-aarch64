@@ -1,0 +1,15 @@
+I64 StrCopyBasicChecks()
+{
+    U8 dest[16];
+    StrCopy(dest, "ZealOS");
+    if (dest[0] != 'Z' || dest[5] != 'S' || dest[6] != 0)
+        return 0;
+    StrCopy(dest, "");
+    if (dest[0] != 0)
+        return 0;
+    StrCopy(dest, NULL);
+    if (dest[0] != 0)
+        return 0;
+    StrCopy(NULL, "ignored");
+    return 0x2a;
+}

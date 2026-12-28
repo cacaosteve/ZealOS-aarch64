@@ -18,7 +18,7 @@ _KTASK_GROW_END = "#exe {Option(OPTf_NO_REG_VAR, OFF);};"
 
 
 def translate_docputs_exception_cleanup(source: bytes) -> bytes:
-    """Release partial-output scratch memory and its lock on exceptions."""
+    """Keep partial output together under its document lock."""
     start = b'public U0 DocPrintPartial('
     end = b'\nBool KDDocPutS('
     if source.count(start) != 1 or source.count(end) != 1:
@@ -36,16 +36,24 @@ def translate_docputs_exception_cleanup(source: bytes) -> bytes:
     if body.count(callback_and_lock) != 1 or body.count(finish) != 1:
         raise ValueError('DocPrintPartial lock or cleanup sequence changed')
     body = body.replace(callback_and_lock,
+        b'\tBool held_output = FALSE, old_no_swap = FALSE;\n'
         b'\tunlock = FALSE;\n\ttry\n\t{\n'
         b'\tif (doc->user_put_s && (*doc->user_put_s)(doc, doc->user_put_data, buf))\n'
         b'\t{\n\t\tFree(buf);\n\t\tbuf = NULL;\n\t}\n'
-        b'\telse\n\t{\n\tunlock = DocLock(doc);\n', 1)
+        b'\telse\n\t{\n\tunlock = DocLock(doc);\n'
+        b'\told_no_swap = Bts(&doc->flags, DOCf_DONT_SWAP_OUT);\n'
+        b'\theld_output = TRUE;\n'
+        b'\t// Per-character DocPutKey yields would suspend this locked write.\n', 1)
     body = body.replace(finish,
+        b'\tBEqual(&doc->flags, DOCf_DONT_SWAP_OUT, old_no_swap);\n'
+        b'\theld_output = FALSE;\n'
         b'\tif (unlock)\n\t\tDocUnlock(doc);\n'
         b'\tunlock = FALSE;\n'
         b'\tif (!(doc->flags & DOCF_DONT_SWAP_OUT))\n\t\tYield;\n'
         b'\t}\n\t}\n\tcatch\n\t{\n'
         b'\t\tI64 except_ch = Fs->except_ch;\n'
+        b'\t\tif (held_output)\n'
+        b'\t\t\tBEqual(&doc->flags, DOCf_DONT_SWAP_OUT, old_no_swap);\n'
         b'\t\tif (unlock)\n\t\t\tDocUnlock(doc);\n'
         b'\t\tFree(buf);\n\t\tthrow(except_ch);\n\t}\n'
         b'\tif (buf) Free(buf);\n}', 1)
@@ -750,14 +758,70 @@ extern Bool ZcUserInputComplete(U8 *text);
     entry = entry.replace('\tno_warn dummy;', '\tif (dummy) {}', 1)
     entry = entry.replace('CallExtStr("UserStartUp");',
                           'ZcCallExtStr("UserStartUp");\n'
-                          '\tZcCallExtStr("BootstrapGuiTerminalAttachUser");', 1)
+                          '\tZcCallExtStr("BootstrapGuiTerminalAttachUser");\n'
+                          '\tif (fp_getstr2) ZcUserTerminalAttach(&Arm64StockReadLine, NULL);', 1)
     # This port has bounded task slots. Fail before TaskWait(NULL) would wait
     # for the caller itself when all application slots are in use.
     entry = entry.replace('CTask\t*task = Spawn(&UserCmdLine,, "Terminal");',
         'CTask\t*task = Spawn(&UserCmdLine,, "Terminal");\n'
         '\n\tif (!task)\n\t\treturn NULL;', 1)
-    return (header + '\nextern I64 ZcCallExtStr(U8 *name);\n' +
+    return (header + '\nextern I64 ZcCallExtStr(U8 *name);\n'
+            'extern U0 ZcUserTerminalAttach(U8 *(*reader)(Bool), U0 (*writer)(U8 *, CTask *));\n'
+            'U8 *Arm64StockReadLine(Bool continuation)\n'
+            '{\n'
+            '\tBool was_prompt = Bts(&Fs->task_flags, TASKf_CMD_LINE_PROMPT);\n'
+            '\tU8 *line = NULL;\n'
+            '\ttry\n'
+            '\t{\n'
+            '\t\tif (continuation)\n'
+            '\t\t\t"... ";\n'
+            '\t\telse\n'
+            '\t\t\tZcCallExtStr("Arm64StockPromptDisplay");\n'
+            '\t\tline = (*fp_getstr2)(SGF_SHIFT_ESC_EXIT);\n'
+            '\t}\n'
+            '\tcatch\n'
+            '\t{\n'
+            '\t\tBEqual(&Fs->task_flags, TASKf_CMD_LINE_PROMPT, was_prompt);\n'
+            '\t\tthrow(Fs->except_ch);\n'
+            '\t}\n'
+            '\tBEqual(&Fs->task_flags, TASKf_CMD_LINE_PROMPT, was_prompt);\n'
+            '\treturn line;\n'
+            '}\n' +
             exe + "\n" + user + "\n" + entry).encode("utf-8")
+
+
+def extract_stock_dir(source: bytes) -> bytes:
+    """Export stock Dir, preserving KernelC's stock default arguments."""
+    start = b"I64 Dir(U8 *files_find_mask, Bool full)\n"
+    end = b"\nBool DirMake("
+    if source.count(start) != 1 or source.count(end) != 1:
+        raise ValueError("pinned DiskDirB Dir boundaries changed")
+    first = source.index(start)
+    last = source.index(end, first)
+    result = source[first:last]
+    # DiskDirB's implementation omits defaults because KernelC.HH declares
+    # them. The startup probe loads this routine in an isolated source unit,
+    # where that prototype is not visible, so carry the exact header defaults
+    # on the extracted definition.
+    return result.replace(
+        start,
+        b'I64 Dir(U8 *files_find_mask="*", Bool full=FALSE)\n',
+        1,
+    )
+
+
+def extract_stock_dir_links(source: bytes) -> bytes:
+    """Extract the unchanged stock directory/file link formatters."""
+    start = b'U0 PutFileLink(U8 *filename, U8 *full_name=NULL, I64 line=0, Bool plain_text=FALSE)'
+    if source.count(start) != 1:
+        raise ValueError('pinned DiskDirA PutFileLink boundary changed')
+    first = source.index(start)
+    result = source[first:]
+    if result.count(b'U0 PutDirLink(U8 *dirname, U8 *full_name=NULL)') != 1:
+        raise ValueError('pinned DiskDirA PutDirLink definition missing')
+    if result.count(b'$$MA,T=') != 1:
+        raise ValueError('pinned DiskDirA link formatter body changed')
+    return result
 
 
 def extract_home_startup(source: bytes) -> bytes:
@@ -792,14 +856,21 @@ def translate_home_once(source: bytes) -> bytes:
             dvd_prompt.count('RunFile("::/Misc/OSInstall",, TRUE);') != 1):
         raise ValueError('pinned Once DVD installer flow changed')
     replacement = dvd_prompt.replace(
-        'if (YorN)', 'if (BootstrapGuiTerminalInstallPrompt())', 1
+        'if (YorN)',
+        'I64 install = ZcCallExtStr("BootstrapGuiTerminalInstallPrompt");\n'
+        '\t\t\tif (install == -1)\n'
+        '\t\t\t{\n'
+        '\t\t\t\tif (YorN) "Installer unavailable in this session.\\n";\n'
+        '\t\t\t}\n'
+        '\t\t\telse if (install)', 1
     ).replace('RunFile("::/Misc/OSInstall",, TRUE);',
-              'BootstrapGuiTerminalInstall();')
+              'ZcCallExtStr("BootstrapGuiTerminalInstall");')
     remainder = text[last:].replace(
         'if (FileFind("::/Misc/Tour"))',
         'if (FileFind("::/Misc/Tour", NULL, FUF_JUST_DIRS))', 1)
     remainder = remainder.replace('InFile("Tour");', 'ExeFile2("Tour.IN");', 1)
-    return (text[:first] + replacement + remainder).encode('utf-8')
+    return ('extern I64 ZcCallExtStr(U8 *name);\n' +
+            text[:first] + replacement + remainder).encode('utf-8')
 
 
 def _extract_home_startup_parts(source: bytes) -> tuple[bytes, bytes]:
@@ -845,6 +916,9 @@ def _extract_home_startup_parts(source: bytes) -> tuple[bytes, bytes]:
         raise ValueError('pinned HomeSys StartUpTasks body changed')
     replacements = (
         ('U0 StartUpTasks()', 'I64 BootstrapHomeStartUpTasks()'),
+        ('I64 BootstrapHomeStartUpTasks()\n{',
+         'I64 BootstrapHomeStartUpTasks()\n{\n'
+         '\tBootstrapVersionScalarsInit();\n'),
         ('\tCTask *user = User;\n',
          '\tCTask *user = bootstrap_gui_terminal_task;\n'
          '\tif (!TaskValidate(user)) return 1;\n'),
@@ -862,6 +936,7 @@ def _extract_home_startup_parts(source: bytes) -> tuple[bytes, bytes]:
          '\t    "Silent; Cd(\\"/\\"); ACInit(\\"/*;!*/Bible.TXT;!*/Clementine.TXT;!*/PCIDevices.DD;!*/HTML/*;!*/ChangeLog.DD\\"); Cd(\\"/Home\\"); Silent(OFF);\\n"\n'
          '\t    "if (sys_boot_src.u16[0] != BOOT_SRC_RAM && bootstrap_gui_install_stage <= 0) "\n'
          '\t    "PopUp(\\"BootstrapGuiTerminalExeDocFile(\\\\\\"::/System/ZSplash.ZC\\\\\\");\\");\\n"\n'
+         '\t    "\\"\\\\n%s\\\\n\\\\n\\\", sys_os_version_nice;\\n"\n'
          '\t    "Fs->new_answer=FALSE; BootstrapGuiTerminalPrompt(FALSE);", 1 << JOBf_FREE_ON_COMPLETE);\n'),
         ('\n}', '\n\treturn 0x2a;\n}'),
     )
@@ -970,7 +1045,9 @@ def translate_zsplash(source: bytes) -> bytes:
         '\tCTask *ac_task = ac.task;\n'
         '\tBool ac_on_top = FALSE;\n'
         '\tBool children_not_on_top = Bts(&Fs->display_flags, DISPLAYf_CHILDREN_NOT_ON_TOP);\n'
-        '\tCTask *bg_task = Spawn(&ZSplashBackground, NULL, "Splash Background");', 1)
+        '\tCTask *bg_task = Spawn(&ZSplashBackground, NULL, "Splash Background");\n'
+        '\tif (!DocPut)\n'
+        '\t\tDocTermNew;', 1)
     old_background = ('\tWinToTop(bg_task);\n'
                       '\tWinBorder(, bg_task);\n'
                       '\tWinMax(bg_task);\n'
@@ -1015,6 +1092,7 @@ def translate_zsplash(source: bytes) -> bytes:
         '\t\tbootstrap_zsplash_depth_buf = NULL;\n'
         '\t}\n'
         '\tFs->draw_it = old_draw_it;\n'
+        '\tbootstrap_foreground_clear_pending = TRUE;\n'
         '\tbootstrap_mesh_overlay_clear = TRUE;\n', 1)
     text = text.replace('Kill(bg_task);\n\tAutoComplete(ON);',
         'if (TaskValidate(bg_task))\n\t\tKill(bg_task);\n'
@@ -1060,13 +1138,18 @@ def extract_version_scalars(source: bytes) -> bytes:
         raise ValueError('pinned kernel version scalars changed')
     version = re.search(r'[0-9.]+', match[1]).group(0)
     version_sub = re.search(r'[0-9]+', match[2]).group(0)
-    version_text = f'ZealOS ARM64 V{version}.{version_sub}'
     return ('// Version values from pinned Kernel/KGlobals.ZC.\nF64 ' +
             match[1] + '\nU64 ' + match[2] +
-            '\n// ARM64 has no boot-time KMain formatter; keep its public version strings available.\n'
-            f'U8 *sys_os_version_str = "{version_text}";\n'
-            f'U8 *sys_os_version_full = "{version_text}\\n";\n'
-            f'U8 *sys_os_version_nice = "{version_text}";\n').encode()
+            '\n// Match pinned KMain version formatting using the host-provided build CDate.\n'
+            'U8 *sys_os_version_str;\n'
+            'U8 *sys_os_version_full;\n'
+            'U8 *sys_os_version_nice;\n'
+            'U0 BootstrapVersionScalarsInit()\n'
+            '{\n'
+            '    sys_os_version_str = MStrPrint("ZealOS ARM64 V%0.2f.%d", sys_os_version, sys_os_version_sub);\n'
+            '    sys_os_version_nice = MStrPrint("%s\\t%D %T\\n", sys_os_version_str, sys_compile_time, sys_compile_time);\n'
+            '    sys_os_version_full = MStrPrint("%s-%d.%d\\n", sys_os_version_str, sys_compile_time.date, sys_compile_time.time);\n'
+            '}\n').encode()
 
 
 def extract_source_prompt(source: bytes) -> bytes:
@@ -1075,6 +1158,18 @@ def extract_source_prompt(source: bytes) -> bytes:
         raise ValueError('pinned YorN boundaries changed')
     body = begin + source.split(begin, 1)[1].split(end, 1)[0]
     return b'// Original keyboard-driven confirmation prompt.\n' + body + b'\n'
+
+
+def extract_stock_prompt_display(source: bytes) -> bytes:
+    """Keep the stock answer and working-directory output before reading a line."""
+    begin = b'U8 *CmdLinePrompt()\n{\n\tI64 i;\n\tU8 *res, *st;\n\n'
+    end = b"\t'>';\n\tif (IsDebugMode && IsRaw)"
+    if source.count(begin) != 1 or source.count(end) != 1:
+        raise ValueError('pinned CmdLinePrompt display boundaries changed')
+    body = source.split(begin, 1)[1].split(end, 1)[0]
+    return (b'// Display portion of pinned Compiler/CMisc.ZC CmdLinePrompt.\n'
+            b'U0 Arm64StockPromptDisplay()\n{\n\tU8 *st;\n\n' +
+            body + b'\t">";\n}\n')
 
 
 def translate_budget_strings(source: bytes) -> bytes:
@@ -1519,6 +1614,9 @@ def translate_home_localize(source: bytes) -> bytes:
 
 def extract_string_utilities(str_a: bytes, str_b: bytes) -> bytes:
     """Keep pinned string transforms and character bitmaps used by source apps."""
+    str_occ = _extract_between(
+        str_a, b'I64 StrOcc(U8 *src, I64 ch)\n', b'\nI64 Spaces2Tabs(',
+        'StrOcc')
     begin, end = b'I64 Spaces2Tabs(U8 *dst, U8 *src)\n', b'\nU8 *StrFirstOcc('
     if str_a.count(begin) != 1 or str_a.count(end) != 1:
         raise ValueError('pinned string utility boundaries changed')
@@ -1569,6 +1667,8 @@ def extract_string_utilities(str_a: bytes, str_b: bytes) -> bytes:
     return (b'// Original StrA/StrB string transforms and whitespace bitmap.\n'
             b'U32 char_bmp_white_space[16] = {0x80002600, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};\n'
             + b'U32 ' + b';\nU32 '.join(bitmaps) + b';\n'
+            + b'// Portable character occurrence counter from pinned StrA.\n'
+            + str_occ + b'\n'
             + inplace + b'\n' + allocating + b'\n'
             + b'// Portable AArch64 implementations of the pinned StrA helpers.\n'
             + match + find + b'\n' + replace + b'\n')
@@ -2287,11 +2387,25 @@ def translate_docrecalc(source: bytes) -> bytes:
     frame, so retaining those locals until recursion unwinds can exhaust the
     bounded guest heap. Keep the upstream redraw and trim order, but release
     each completed frame's CDC and depth buffer before descending.
+
+    The source-volume ExeFile2 catalog path misparses the quoted DolDoc `$TX`
+    annotation in one pinned line comment, treating its trailing `mS` as a
+    ZealC identifier. Keep the timing note as ordinary comment text so this
+    non-code annotation cannot block compiling the stock function.
     """
     try:
         text = source.decode('utf-8')
     except UnicodeDecodeError as exc:
         raise ValueError('DocRecalc.ZC is not UTF-8') from exc
+    timeout_start = 'i_jif = counts.jiffies + JIFFY_FREQ / 250;'
+    timeout_check = 'if (counts.jiffies >= i_jif)'
+    if text.count(timeout_start) != 1 or text.count(timeout_check) != 1:
+        raise ValueError('expected the pinned DocRecalc short lock timeout')
+    text = text.replace(timeout_start,
+                        'i_jif = ZcMonotonicNs() / 1000000 + JIFFY_FREQ / 250;', 1)
+    text = text.replace(timeout_check,
+                        'if (ZcMonotonicNs() / 1000000 >= i_jif)', 1)
+    text = 'extern I64 ZcMonotonicNs();\n' + text
     anchors = (
         ('\t\t\tDocDelToEntry(doc, next_clear_found, clear_holds);\n'
          '\t\t\tDocRecalc(doc, recalc_flags);'),
@@ -2312,6 +2426,13 @@ def translate_docrecalc(source: bytes) -> bytes:
               '\t\t\t\t\t\tdoc_e->tag = StrNew(tmph->data, mem_task);')
     if text.count(local) != 1 or text.count(lookup) != 1:
         raise ValueError('expected the pinned DocRecalc define lookup')
+    timing_note = ('\t\t//WinMgr updates all wins $TX,"(60000.0 / 1001)",'
+                   'D="WINMGR_FPS"$, 33.33333mS\n')
+    if text.count(timing_note) != 1:
+        raise ValueError('expected the pinned DocRecalc DolDoc timing note')
+    text = text.replace(
+        timing_note,
+        '\t\t// WinMgr updates all windows about every 33.33333 mS.\n', 1)
     text = text.replace(local, local + '\n\tU8 *compiler_define;', 1)
     text = text.replace(lookup,
         ('\t\t\t\t\tif (tmph = ZcGuestHashFindLocal(doc_e->define_str, win_task->hash_table, HTT_DEFINE_STR, 1))\n'
@@ -3156,8 +3277,216 @@ def translate_wenceslas(source: bytes) -> bytes:
     return source
 
 
+def translate_grtextbase(source: bytes) -> bytes:
+    """Replace x86 text assembly with the ARM64 text-cell implementation.
+
+    TaskBridge normally provides these entry points before MakeSystem loads
+    GrTextBase.  The stock StartOS include path can load MakeSystem first, so
+    keep a self-contained fallback here for that ordering.  TaskBridge sets
+    ARM64_TASKBRIDGE_TEXTBASE before defining its z-buffer-aware versions.
+    """
+    begin = b'asm {\n'
+    end = b'\n}\npublic _extern _TEXT_CHAR Bool TextChar('
+    if source.count(begin) != 1 or source.count(end) != 1:
+        raise ValueError('pinned GrTextBase assembly boundaries changed')
+    for symbol in (b'_TEXT_CHAR::', b'_TEXT_LEN_STR::',
+                   b'_TEXT_LEN_ATTR_STR::', b'_TEXT_LEN_ATTR::'):
+        if source.count(symbol) != 1:
+            raise ValueError('pinned GrTextBase export set changed')
+    header = source.split(begin, 1)[0]
+    fallback = r'''#ifndef ARM64_TASKBRIDGE_TEXTBASE
+extern Bool ZcFbTextChar(I64 x, I64 y, U32 cell, Bool allow_border,
+                         I64 left_right, I64 top_bottom,
+                         U32 *text_base, I64 stride);
+extern I64 ZcFbTextSpan(I64 x, I64 y, I64 len, I64 attr, U8 *data,
+                        I64 mode, I64 left_right, I64 top_bottom,
+                        U32 *text_base, I64 stride);
+extern I64 ZcFbTextFill(I64 x, I64 y, I64 len, U32 attr,
+                        I64 left_right, I64 top_bottom,
+                        U32 *text_base, I64 stride);
+extern I64 ZcFbTextRect(I64 left, I64 right, I64 top, I64 bottom, U32 cell,
+                        U32 *text_base, I64 stride);
+
+Bool BootstrapWinTextCellVisible(CTask *task, I64 x, I64 y)
+{
+    I64 cell_z;
+    if (!task || !gr.win_z_buf || !task->win_z_num ||
+        x < 0 || x >= TEXT_COLS || y < 0 || y >= TEXT_ROWS)
+        return TRUE;
+    cell_z = gr.win_z_buf[y * TEXT_COLS + x];
+    return task->win_z_num >= cell_z;
+}
+Bool TextChar(CTask *task, Bool allow_border=FALSE,
+              I64 x=0, I64 y=0, I64 d=0)
+{
+    I64 cell_x, cell_y;
+    if (!task)
+        return FALSE;
+    cell_x = task->win_left + x + (task->scroll_x >> 3);
+    cell_y = task->win_top + y + (task->scroll_y >> 3);
+    if (!BootstrapWinTextCellVisible(task, cell_x, cell_y))
+        return FALSE;
+    return ZcFbTextChar(cell_x, cell_y, d, allow_border,
+                        task->win_left | task->win_right << 16,
+                        task->win_top | task->win_bottom << 16,
+                        gr.text_base, TEXT_COLS);
+}
+Bool TextLenStr(CTask *task, I64 x, I64 y, I64 len, I64 attr, U8 *str)
+{
+    I64 i, start, cell_x, cell_y;
+    Bool drawn = FALSE;
+    if (!task || !str || len <= 0)
+        return FALSE;
+    if (len > 4096)
+        len = 4096;
+    cell_x = task->win_left + x + (task->scroll_x >> 3);
+    cell_y = task->win_top + y + (task->scroll_y >> 3);
+    for (i = 0; i < len;)
+    {
+        while (i < len && !BootstrapWinTextCellVisible(task, cell_x + i, cell_y))
+            i++;
+        start = i;
+        while (i < len && BootstrapWinTextCellVisible(task, cell_x + i, cell_y))
+            i++;
+        if (i > start && ZcFbTextSpan(cell_x + start, cell_y, i - start, attr,
+                str + start, 0, task->win_left | task->win_right << 16,
+                task->win_top | task->win_bottom << 16,
+                gr.text_base, TEXT_COLS) > 0)
+            drawn = TRUE;
+    }
+    return drawn;
+}
+Bool TextLenAttrStr(CTask *task, I64 x, I64 y, I64 len, U32 *str)
+{
+    I64 i, start, cell_x, cell_y;
+    Bool drawn = FALSE;
+    if (!task || !str || len <= 0)
+        return FALSE;
+    if (len > 4096)
+        len = 4096;
+    cell_x = task->win_left + x + (task->scroll_x >> 3);
+    cell_y = task->win_top + y + (task->scroll_y >> 3);
+    for (i = 0; i < len;)
+    {
+        while (i < len && !BootstrapWinTextCellVisible(task, cell_x + i, cell_y))
+            i++;
+        start = i;
+        while (i < len && BootstrapWinTextCellVisible(task, cell_x + i, cell_y))
+            i++;
+        if (i > start && ZcFbTextSpan(cell_x + start, cell_y, i - start, 0,
+                str + start, 1, task->win_left | task->win_right << 16,
+                task->win_top | task->win_bottom << 16,
+                gr.text_base, TEXT_COLS) > 0)
+            drawn = TRUE;
+    }
+    return drawn;
+}
+Bool TextLenAttr(CTask *task, I64 x, I64 y, I64 len, I64 attr)
+{
+    I64 i, start, cell_x, cell_y;
+    Bool drawn = FALSE;
+    if (!task || len <= 0)
+        return FALSE;
+    if (len > 4096)
+        len = 4096;
+    cell_x = task->win_left + x + (task->scroll_x >> 3);
+    cell_y = task->win_top + y + (task->scroll_y >> 3);
+    for (i = 0; i < len;)
+    {
+        while (i < len && !BootstrapWinTextCellVisible(task, cell_x + i, cell_y))
+            i++;
+        start = i;
+        while (i < len && BootstrapWinTextCellVisible(task, cell_x + i, cell_y))
+            i++;
+        if (i > start && ZcFbTextFill(cell_x + start, cell_y, i - start, attr,
+                task->win_left | task->win_right << 16,
+                task->win_top | task->win_bottom << 16,
+                gr.text_base, TEXT_COLS) >= 0)
+            drawn = TRUE;
+    }
+    return drawn;
+}
+U0 TextPrint(CTask *task, I64 x, I64 y, I64 attr, U8 *format, ...)
+{
+    U8 *buf = StrPrintJoin(NULL, format, argc, argv);
+    if (buf)
+    {
+        TextLenStr(task, x, y, StrLen(buf), attr << 8, buf);
+        Free(buf);
+    }
+}
+U0 TextBorder(CTask *task=NULL, I64 l, I64 r, I64 t, I64 b,
+              I64 attr, Bool solid)
+{
+    I64 i;
+    if (!task)
+        task = Fs;
+    attr <<= 8;
+    TextChar(task,, l - 1, t - 1, text.border_chars[6 + solid] + attr);
+    TextChar(task,, r + 1, t - 1, text.border_chars[8 + solid] + attr);
+    TextChar(task,, l - 1, b + 1, text.border_chars[10 + solid] + attr);
+    TextChar(task,, r + 1, b + 1, text.border_chars[12 + solid] + attr);
+    for (i = l; i <= r; i++)
+    {
+        TextChar(task,, i, t - 1, text.border_chars[2 + solid] + attr);
+        TextChar(task,, i, b + 1, text.border_chars[2 + solid] + attr);
+    }
+    for (i = t; i <= b; i++)
+    {
+        TextChar(task,, l - 1, i, text.border_chars[4 + solid] + attr);
+        TextChar(task,, r + 1, i, text.border_chars[4 + solid] + attr);
+    }
+}
+U0 TextRect(I64 left, I64 right, I64 top, I64 bottom, I64 cell)
+{
+    if (left <= right && top <= bottom)
+        ZcFbTextRect(left, right, top, bottom, cell, gr.text_base, TEXT_COLS);
+}
+#endif
+'''.encode('utf-8')
+    return header + fallback
+
+
+def translate_grasm(source: bytes) -> bytes:
+    """Replace stock x86 raster assembly and provide the early-startup z test.
+
+    The ARM64 runtime binds DCBlotColor4 and GrRopEquU8NoClipping to C
+    implementations. TaskBridge normally supplies IsPixCovered0, but direct
+    stock StartOS can load GrAsm before TaskBridge; in that order include a
+    local ZealC implementation unless TaskBridge has advertised its version.
+    """
+    begin = b'asm {\n'
+    end = b'\n};\n\n_extern'
+    if source.count(begin) != 1 or source.count(end) != 1:
+        raise ValueError('pinned GrAsm assembly boundaries changed')
+    for symbol in (b'_DC_BLOT_COLOR4::', b'_IS_PIX_COVERED0::',
+                   b'_GR_ROP_EQU_U8_NO_CLIPPING::'):
+        if source.count(symbol) != 1:
+            raise ValueError('pinned GrAsm export set changed')
+    for declaration in (b'DCBlotColor4(', b'IsPixCovered0(',
+                        b'GrRopEquU8NoClipping('):
+        if source.count(declaration) != 1:
+            raise ValueError('pinned GrAsm declaration set changed')
+    first = source.index(begin)
+    last = source.index(end, first)
+    header = source[:first]
+    declarations = source[last + len(b'\n};\n\n'):]
+    fallback = b'''\n#ifndef ARM64_TASKBRIDGE_TEXTBASE
+Bool IsPixCovered0(CTask *task, I64 x, I64 y)
+{//Match GrAsm.ZC's cell z-buffer comparison; coordinates are pixel units.
+    I64 cell_x = x / 8, cell_y = y / 8;
+    if (!task || x < 0 || y < 0 || cell_x >= TEXT_COLS || cell_y >= TEXT_ROWS)
+        return FALSE;
+    return task->win_z_num < gr.win_z_buf[cell_y * TEXT_COLS + cell_x];
+}
+#endif
+'''
+    return (header + b'// Raster helpers are supplied by the ARM64 runtime and TaskBridge.\n'
+            + declarations + fallback)
+
+
 def translate_job_focus_trace(source: bytes) -> bytes:
-    """Trace focus restore and wait for synchronous popup completion."""
+    """Trace focus, wait for popups, and handle a full input-filter pool."""
     old = (b'\t\t\tif (Bt(&flags, JOBf_FOCUS_MASTER) && '
            b'!Bt(&master->win_inhibit, WIf_SELF_FOCUS))\n'
            b'\t\t\t\tsys_focus_task = master;')
@@ -3170,6 +3499,16 @@ def translate_job_focus_trace(source: bytes) -> bytes:
     if source.count(old) != 1:
         raise ValueError('pinned JobRunOne focus restore shape changed')
     source = source.replace(old, new)
+    spawn = b'\t\ttask = Spawn(&InputFilterTask, NULL, "Input Filter",, server);\n'
+    if source.count(spawn) != 1:
+        raise ValueError('pinned TaskText input-filter spawn shape changed')
+    source = source.replace(spawn, spawn +
+        b'\t\tif (!task)\n'
+        b'\t\t{\n'
+        b'\t\t\tPOPFD\n'
+        b'\t\t\tJobDel(res);\n'
+        b'\t\t\treturn NULL;\n'
+        b'\t\t}\n', 1)
     popup = (b'\t\tJobResScan(tmpc, &res);\n'
              b'\t\tFs->popup_task = NULL;\n'
              b'\t\tKill(task);')
@@ -4258,6 +4597,92 @@ def translate_memrep_arm64(source: bytes) -> bytes:
         b'\t// ARM64 uses the host-native compiler; its internal control blocks\n'
         b'\t// are not ZealOS CCompCtrl allocations and are not reported here.\n',
         1)
+
+
+def translate_devinfo_page_report_arm64(source: bytes) -> bytes:
+    """Replace the x86 page-table report with live AArch64 EL1 state.
+
+    The pinned report names x86 PML2/PML3/PML4 tables and assumes 2 MiB or
+    1 GiB pages. Those fields have no truthful ARM64 equivalents. Preserve
+    the useful report while showing the actual translation registers and
+    the guest's exported heap/mapping bounds.
+    """
+    pattern = re.compile(
+        rb'public U0 MemPageRep\(\)\n\{//Page Table Report\.\n.*?\n\}',
+        re.DOTALL)
+    matches = list(pattern.finditer(source))
+    if len(matches) != 1:
+        raise ValueError('pinned DevInfo MemPageRep function changed')
+    old = matches[0].group(0)
+    required = (b'MEM_PML2', b'MEM_PML3', b'MEM_PML4',
+                b'mem_page_size', b'mem_heap_base', b'mem_heap_limit')
+    if any(old.count(token) != 1 for token in required):
+        raise ValueError('pinned DevInfo x86 page-report fields changed')
+    new = b'''public U0 MemPageRep()
+{//AArch64 Translation Report.
+    "AArch64 stage-1 translation state\\n";
+    "TTBR0_EL1 :%016X\\n", arm64_ttbr0_el1;
+    "TTBR1_EL1 :%016X\\n", arm64_ttbr1_el1;
+    "TCR_EL1   :%016X\\n", arm64_tcr_el1;
+    "MAIR_EL1  :%016X\\n", arm64_mair_el1;
+    "Page granule:%d KiB\\n", mem_page_size / 1024;
+    "MAPPED    :TTBR1_EL1 high-half map\\n";
+    "FIXED_AREA: not used on AArch64\\n";
+    "HEAP_BASE :%010X\\nHEAP_LIMIT:%010X\\n",
+        mem_heap_base, mem_heap_limit;
+}'''
+    return source[:matches[0].start()] + new + source[matches[0].end():]
+
+
+def translate_define_kernel_report_arm64(source: bytes) -> bytes:
+    """Replace x86 CZXE/boot-vector doc values in stock System/Define.ZC."""
+    image_block = (b'\tCZXE *zxe = mem_boot_base - sizeof(CZXE);\n\n'
+                   b'\tDefinePrint("DD_OS_NAME_VERSION", sys_os_version_str);')
+    image_replacement = (
+        b'\tDefinePrint("DD_OS_NAME_VERSION", sys_os_version_str);')
+    if source.count(image_block) != 1:
+        raise ValueError('pinned Define kernel-image report changed')
+    source = source.replace(image_block, image_replacement, 1)
+    image_strings = (
+        b'\tDefinePrint("DD_KERNEL", "%08X", zxe);\n'
+        b'\tzxe(I64) += zxe->file_size - 1;\n'
+        b'\tDefinePrint("DD_KERNEL_END", "%08X", zxe);')
+    image_strings_arm64 = (
+        b'\tDefinePrint("DD_KERNEL", "Limine-loaded AArch64 ELF");\n'
+        b'\tDefinePrint("DD_KERNEL_END", "reported by EFI/ELF loader");')
+    if source.count(image_strings) != 1:
+        raise ValueError('pinned Define CZXE image strings changed')
+    source = source.replace(image_strings, image_strings_arm64, 1)
+    legacy_report = (
+        b'\tDefinePrint("DD_MP_VECT", "%08X", MP_VECT_ADDR);\n'
+        b'\tDefinePrint("DD_MP_VECT_END", "%08X", MP_VECT_ADDR + COREAP_16BIT_INIT_END - COREAP_16BIT_INIT - 1);\n\n'
+        b'\tDefinePrint("DD_SYS_FIXED_AREA_BASE", "%08X", SYS_FIXED_AREA);\n'
+        b'\tDefinePrint("DD_SYS_FIXED_AREA_END", "%08X", SYS_FIXED_AREA + sizeof(CSysFixedArea) - 1);\n'
+        b'\tDefinePrint("DD_MEM_HEAP_BASE", "%08X", mem_heap_base);')
+    legacy_replacement = (
+        b'\tDefinePrint("DD_MP_VECT", "AArch64 exception vectors");\n'
+        b'\tDefinePrint("DD_MP_VECT_END", "not an x86 boot block");\n\n'
+        b'\tDefinePrint("DD_SYS_FIXED_AREA_BASE", "not used on AArch64");\n'
+        b'\tDefinePrint("DD_SYS_FIXED_AREA_END", "not used on AArch64");\n'
+        b'\tDefinePrint("DD_MEM_HEAP_BASE", "%08X", mem_heap_base);')
+    if source.count(legacy_report) != 1:
+        raise ValueError('pinned Define x86 vector/fixed-area report changed')
+    source = source.replace(legacy_report, legacy_replacement, 1)
+    legacy_tail = (
+        b'\tDefinePrint("DD_MEM_MIN_MEG", "%dMeg", MEM_MIN_MEG);\n'
+        b'\tDefinePrint("DD_UNCACHED_ALIAS", "%010X", dev.uncached_alias);\n'
+        b'\tDefinePrint("DD_PHYSICAL_SPACE_END", "%010X", mem_physical_space - 1);\n'
+        b'\tDefinePrint("DD_MAPPED_SPACE_END", "%010X", mem_mapped_space - 1);\n'
+        b'\tDefinePrint("DD_JIFFY_HZ", "%dHz", JIFFY_FREQ);')
+    arm64_tail = (
+        b'\tDefinePrint("DD_MEM_MIN_MEG", "managed by Limine memory map");\n'
+        b'\tDefinePrint("DD_UNCACHED_ALIAS", "not exposed on AArch64");\n'
+        b'\tDefinePrint("DD_PHYSICAL_SPACE_END", "from Limine memory map");\n'
+        b'\tDefinePrint("DD_MAPPED_SPACE_END", "TTBR1_EL1 high-half map");\n'
+        b'\tDefinePrint("DD_JIFFY_HZ", "generic timer");')
+    if source.count(legacy_tail) != 1:
+        raise ValueError('pinned Define x86 memory report changed')
+    return source.replace(legacy_tail, arm64_tail, 1)
 
 
 def translate_profiler_idle_sentinel(source: bytes) -> bytes:

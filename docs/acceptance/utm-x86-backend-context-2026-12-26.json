@@ -1,0 +1,76 @@
+{
+  "mode": "CCF_JUST_LOAD in the booted ZealC kernel/system namespace",
+  "scope": "pinned upstream .ZC source compilation; explicit runtime_checks are separate evidence",
+  "modules_loaded": [
+    "/Compiler/CompilerA.HH",
+    "/Compiler/CompilerB.HH",
+    "/Compiler/CExterns.ZC",
+    "/Compiler/CInit.ZC",
+    "/Compiler/CExcept.ZC",
+    "/Compiler/ParseLib.ZC",
+    "/Compiler/OptLib.ZC",
+    "/Compiler/BackLib.ZC"
+  ],
+  "module_loads": [
+    {
+      "path": "/Compiler/CompilerA.HH",
+      "loaded": true,
+      "output": "ZealOS ARM64 V2.03.120\t12/26/26 18:03:55\r\n\r\n\r\nguest_focus_poll_transition current=5 old=Terminal/2 new=Server/5 xcal_scans=0\r\nload /Compiler/CompilerA.HH\r\nWARN /Compiler/CompilerA.HH:1:13 AIWN ignore's #help_index's ignored by the C side\r\nWARN /Compiler/CompilerA.HH:407:13 AIWN ignore's #help_index's ignored by the C side\r\nzc: loaded /Compiler/CompilerA.HH\r\n> "
+    },
+    {
+      "path": "/Compiler/CompilerB.HH",
+      "loaded": true,
+      "output": "WARN /Compiler/CompilerB.HH:1:13 AIWN ignore's #help_index's ignored by the C side\r\nWARN /Compiler/CompilerB.HH:14:13 AIWN ignore's #help_index's ignored by the C side\r\nWARN /Compiler/CompilerB.HH:15:12 AIWN ignore's #help_file's ignored by the C side\r\nWARN /Compiler/CompilerB.HH:24:13 AIWN ignore's #help_index's ignored by the C side\r\nWARN /Compiler/CompilerB.HH:25:12 AIWN ignore's #help_file's ignored by the C side\r\nWARN /Compiler/CompilerB.HH:61:13 AIWN ignore's #help_index's ignored by the C side\r\nWARN /Compiler/CompilerB.HH:64:13 AIWN ignore's #help_index's ignored by the C side\r\nWARN /Compiler/CompilerB.HH:70:13 AIWN ignore's #help_index's ignored by the C side\r\nzc: loaded /Compiler/CompilerB.HH\r\n> "
+    },
+    {
+      "path": "/Compiler/CExterns.ZC",
+      "loaded": true,
+      "output": "zc: loaded /Compiler/CExterns.ZC\r\n> "
+    },
+    {
+      "path": "/Compiler/CInit.ZC",
+      "loaded": true,
+      "output": "zc: loaded /Compiler/CInit.ZC\r\n> "
+    },
+    {
+      "path": "/Compiler/CExcept.ZC",
+      "loaded": true,
+      "output": "zc: loaded /Compiler/CExcept.ZC\r\n> "
+    },
+    {
+      "path": "/Compiler/ParseLib.ZC",
+      "loaded": true,
+      "output": "zc: loaded /Compiler/ParseLib.ZC\r\n> "
+    },
+    {
+      "path": "/Compiler/OptLib.ZC",
+      "loaded": true,
+      "output": "zc: loaded /Compiler/OptLib.ZC\r\n> "
+    },
+    {
+      "path": "/Compiler/BackLib.ZC",
+      "loaded": true,
+      "output": "zc: loaded /Compiler/BackLib.ZC\r\n> "
+    }
+  ],
+  "runtime_checks": [],
+  "compiled": 2,
+  "total": 3,
+  "sources": [
+    {
+      "path": "/Compiler/BackA.ZC",
+      "compiled": true,
+      "output": "zc: executed\r\n> "
+    },
+    {
+      "path": "/Compiler/BackB.ZC",
+      "compiled": false,
+      "output": "ERR:/Compiler/BackB.ZC:310:13 Expected ':' after label candidate 'ICFConvert'.\r\nzc: compile failed; current statement discarded\r\n> "
+    },
+    {
+      "path": "/Compiler/BackC.ZC",
+      "compiled": true,
+      "output": "zc: executed\r\n> "
+    }
+  ]
+}

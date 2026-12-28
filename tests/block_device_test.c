@@ -5,6 +5,7 @@
 #include "../src/mmio_map.h"
 #include "../src/block_device.h"
 #include "../src/pi4_sd_install.h"
+#include "../src/pi_redsea_growth_journal.h"
 
 #define TEST_BOOT_LBA 2048u
 #define TEST_BOOT_SECTORS 2048u
@@ -12,7 +13,7 @@
 #define TEST_DATA_EXTRA_SECTORS 32u
 #define TEST_DATA_SECTORS \
     (ZEAL_RS_SECTS + ZEAL_SRC_SECTS + ZEAL_SRC_SHADOW_SECTS + \
-     TEST_DATA_EXTRA_SECTORS)
+     ZEAL_PI_GROWTH_RESERVED_SECTORS + TEST_DATA_EXTRA_SECTORS)
 #define TEST_DISK_SECTORS (TEST_DATA_LBA + TEST_DATA_SECTORS)
 
 struct test_disk {
@@ -118,7 +119,9 @@ int main(void) {
     if (!zbd_ready() || zbd_capacity() != TEST_DATA_SECTORS ||
         g_zbd.lba_offset != TEST_DATA_LBA ||
         g_zbd.redsea_lba != 0 ||
-        g_zbd.redsea_sectors != ZEAL_RS_SECTS + TEST_DATA_EXTRA_SECTORS ||
+        g_zbd.redsea_sectors != ZEAL_RS_SECTS +
+                                ZEAL_PI_GROWTH_RESERVED_SECTORS +
+                                TEST_DATA_EXTRA_SECTORS ||
         g_zbd.source_a_lba != g_zbd.redsea_sectors ||
         g_zbd.source_a_sectors != ZEAL_SRC_SECTS ||
         g_zbd.source_b_lba != g_zbd.source_a_lba + ZEAL_SRC_SECTS ||
@@ -157,6 +160,11 @@ int main(void) {
     uint8_t archive[513] = {0x41, [512] = 0x42};
     if (!pi4_sd_install(archive, sizeof(archive), 42))
         return fail("install archive and format partition");
+    if (g_zbd.growth_journal_lba != g_zbd.redsea_sectors ||
+        g_zbd.growth_journal_sectors != ZEAL_PI_GROWTH_JOURNAL_SECTORS ||
+        g_zbd.source_a_lba != g_zbd.growth_journal_lba +
+                              ZEAL_PI_GROWTH_RESERVED_SECTORS)
+        return fail("reserve a disjoint Pi directory-growth journal");
     uint8_t *boot = sector_ptr(&disk, TEST_DATA_LBA);
     uint64_t root = zeal_partition_u64(boot + 24);
     uint64_t bitmap = zeal_partition_u64(boot + 32);
@@ -176,6 +184,51 @@ int main(void) {
         if (memcmp(bank, "ZCSRC001", 8) || memcmp(bank + 512, empty, sizeof(empty)))
             return fail("clear stale source-bank records");
     }
+    const struct zeal_block_backend reboot_device = {
+        .max_sectors = 2,
+        .sectors = TEST_DISK_SECTORS,
+        .device_sectors = TEST_DISK_SECTORS,
+        .flush_supported = 1,
+        .read_abs = disk_read,
+        .write_abs = disk_write,
+        .flush = disk_flush,
+    };
+    if (!zbd_discover_and_bind_data_partition(&reboot_device) ||
+        g_zbd.growth_journal_lba != g_zbd.redsea_sectors ||
+        g_zbd.growth_journal_sectors != ZEAL_PI_GROWTH_JOURNAL_SECTORS ||
+        g_zbd.source_a_lba != g_zbd.growth_journal_lba +
+                              ZEAL_PI_GROWTH_RESERVED_SECTORS)
+        return fail("rediscover the versioned Pi journal layout after boot");
+    struct zu_journal pi_journal;
+    if (pi_rsg_journal_open(&g_zbd, &pi_journal) != 1 ||
+        !zu_journal_recover(&pi_journal))
+        return fail("open and recover the marked Pi journal before writes");
+    uint64_t target = pi_journal.allowed_end - 1;
+    uint8_t old_sector[512], replacement[512], recovered[512];
+    if (!pi_journal.io.read(pi_journal.io.context, target, old_sector))
+        return fail("read Pi journal recovery target");
+    memcpy(replacement, old_sector, sizeof(replacement));
+    replacement[0] ^= 0x5a;
+    if (!zu_journal_begin(&pi_journal) ||
+        !zu_journal_write(&pi_journal, target, replacement))
+        return fail("publish a Pi journaled RedSea write");
+    struct zu_journal pi_reboot_journal;
+    if (pi_rsg_journal_open(&g_zbd, &pi_reboot_journal) != 1 ||
+        !zu_journal_recover(&pi_reboot_journal) ||
+        !pi_reboot_journal.io.read(pi_reboot_journal.io.context, target, recovered) ||
+        memcmp(recovered, old_sector, sizeof(recovered)))
+        return fail("roll back a pending Pi journal before re-enabling writes");
+    uint64_t marker_lba = TEST_DATA_LBA + g_zbd.growth_journal_lba +
+                          g_zbd.growth_journal_sectors;
+    uint8_t marker[512];
+    memcpy(marker, sector_ptr(&disk, marker_lba), sizeof(marker));
+    sector_ptr(&disk, marker_lba)[52] ^= 1;
+    if (zbd_discover_and_bind_data_partition(&reboot_device))
+        return fail("refuse marked Pi geometry with an invalid journal marker");
+    memcpy(sector_ptr(&disk, marker_lba), marker, sizeof(marker));
+    if (!zbd_discover_and_bind_data_partition(&reboot_device) ||
+        g_zbd.growth_journal_sectors != ZEAL_PI_GROWTH_JOURNAL_SECTORS)
+        return fail("rediscover restored Pi journal marker");
     writes_before_reject = disk.writes;
     if (pi4_sd_install(archive, PI4_INSTALL_ARCHIVE_MAX, 42) ||
         disk.writes != writes_before_reject)

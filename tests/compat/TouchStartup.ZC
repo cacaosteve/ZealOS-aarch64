@@ -1,0 +1,60 @@
+// The desktop must load the pinned Touch functions and preserve metadata.
+#define TOUCH_TEST_PATH "/Home/TouchStartupTest.TXT"
+#define TOUCH_TEST_DATE 0x12345678
+I64 TouchStartupCheckFile()
+{
+    CDirEntry entry;
+    U8 *contents;
+    I64 size;
+    if (!FileFind(TOUCH_TEST_PATH, &entry, FUF_JUST_FILES))
+        return 1;
+    if (!(entry.attr & RS_ATTR_RESIDENT) || entry.datetime != TOUCH_TEST_DATE)
+    {
+        Free(entry.full_name);
+        return 2;
+    }
+    Free(entry.full_name);
+    contents = FileRead(TOUCH_TEST_PATH, &size);
+    if (!contents || size != 5 || StrCompare(contents, "hello"))
+    {
+        Free(contents);
+        return 3;
+    }
+    Free(contents);
+    return 42;
+}
+I64 TouchStartupChecks()
+{
+    CDirEntry entry;
+    if (FileWrite(TOUCH_TEST_PATH, "hello", 5) != 5)
+        return 4;
+    Touch(TOUCH_TEST_PATH, "");
+    if (!FileFind(TOUCH_TEST_PATH, &entry, FUF_JUST_FILES))
+        return 9;
+    if (!entry.datetime)
+    {
+        Free(entry.full_name);
+        return 10;
+    }
+    Free(entry.full_name);
+    Touch(TOUCH_TEST_PATH, "+T",, TOUCH_TEST_DATE);
+    if (TouchStartupCheckFile != 42)
+        return 5;
+    Format('B',, FALSE, FSt_REDSEA);
+    if (FileWrite("B:/touch-unsupported.txt", "b", 1) != 1)
+        return 6;
+    Touch("B:/touch-unsupported.txt", "+T",, TOUCH_TEST_DATE);
+    if (!FileFind("B:/touch-unsupported.txt", &entry, FUF_JUST_FILES))
+        return 7;
+    if ((entry.attr & RS_ATTR_RESIDENT) || entry.datetime == TOUCH_TEST_DATE)
+    {
+        Free(entry.full_name);
+        return 8;
+    }
+    Free(entry.full_name);
+    return 42;
+}
+I64 TouchStartupColdChecks()
+{
+    return TouchStartupCheckFile;
+}

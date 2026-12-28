@@ -16,8 +16,26 @@ installed system recovers a pending transaction before enabling disk writes,
 and the installer recovers it before using the shared EFI journal. Admission
 checks reject ambiguous ownership or an incompatible pending upgrade. Tests
 use disposable QEMU disk copies, including abrupt guest termination during a
-journal write and subsequent file preservation. Automatic directory growth
-remains unavailable on Pi; its SD recovery path is separate.
+journal write and subsequent file preservation. New raw Pi images and explicit
+in-guest Pi installs reserve a separate, checksummed journal before the source
+banks. Marked volumes run journal recovery before Pi enables data writers, and
+full-directory `FileWrite` calls now use the Pi private journal and shared
+RedSea relocation transaction. Recovery failure leaves the backend
+unavailable. Existing images without the marker retain their original
+geometry and do not grow directories. The new Pi growth path has host
+transaction coverage and a successful desktop build, but has not yet passed a
+booted Pi guest test, power-cut recovery test, or physical SD interruption
+test. Pi growth therefore remains an unaccepted implementation until those
+tests show existing and new files survive.
+
+The layout and recovery adapter are checked by `make check-block-device`
+(native installer, reboot rediscovery, invalid-marker rejection, and rollback
+before writes), `make check-redsea-growth-transaction` (113 Pi-private-journal
+relocation failure points with torn writes), and a synthetic image-builder
+exercise (raw RedSea, marker, clean journal, and source-bank verification). A
+full 1 GiB Pi image also built and passed image verification. These checks do
+not test the guest's full-directory call path, power-cut recovery, or physical
+SD behavior; those remain the next acceptance gates.
 
 ## Automatic startup candidate — 2026-11-17
 
@@ -41,13 +59,13 @@ result above; later physical and release evidence is linked there.
 
 - The Pi desktop build boots from the firmware-provided FAT boot volume and
   bundles the ZealOS source tree in `boot/sources.tar`.
-- The Pi desktop has a manual `psdread` diagnostic and explicit `psdopen`
-  command. `psdread` initializes the eMMC2 SDHCI controller, identifies the
-  card, reads sector 0, and scans the primary partition table without writes.
-  `psdopen` validates and binds the unique ZealOS data partition to the normal
-  bounded block backend; it never runs at startup or formats storage. The PIO
-  sector write and flush path has host simulation coverage and passed a
-  physical Pi 4B editor save and cold-reopen test on the 1 GiB SD image.
+- The Pi desktop has a manual `psdread` diagnostic and `psdopen` retry command.
+  `psdread` initializes the eMMC2 SDHCI controller, identifies the card, reads
+  sector 0, and scans the primary partition table without writes. Current
+  desktop startup also validates and binds the unique ZealOS data partition
+  automatically; `psdopen` never formats storage. The PIO sector write and
+  flush path has host simulation coverage and passed physical Pi 4B persistence
+  checks.
 - SDHCI clock, command, paired-register, R2 response, and CSD-capacity helpers
   have host tests. The driver derives the identification-clock divider from
   the advertised SDHCI base clock. These tests validate calculations, not the
@@ -55,8 +73,8 @@ result above; later physical and release evidence is linked there.
 - The `phdmi` diagnostic now also asks Pi firmware for the measured eMMC2
   clock rate. This is diagnostic groundwork only; it does not touch the
   controller or card.
-- Pi desktop startup leaves the SD backend unbound. The source writer can use
-  the SD partition only after the user explicitly runs `psdopen`.
+- Earlier Pi desktop builds left the SD backend unbound until `psdopen`; the
+  current build attempts the same validated binding during startup.
 - A platform-neutral block backend now owns RedSea geometry, absolute-sector
   I/O, source-bank ranges, and flush behavior. UTM binds its PCI VirtIO disk to
   that interface. Raw-disk read/write checks and a source-store cold-boot
@@ -74,21 +92,21 @@ result above; later physical and release evidence is linked there.
   reads and writes are translated through the partition start and kept within
   its length. UTM continues to expose its existing whole-disk layout and now
   enables stock RedSea file writes only when its writable VirtIO disk has a
-  validated stock root and flush support. The Pi kernel binds to its SD backend
-  only after an explicit `psdopen` command.
+  validated stock root and flush support. The Pi kernel attempts to bind its SD
+  backend during startup, with `psdopen` available to retry.
   A host test now exercises RedSea/source-bank reads and writes through the
   translated backend, rejects out-of-range writes, and verifies the MBR and
   FAT boot partition remain unchanged. This checks the memory-mapped block
   layer, not physical SD card behavior.
 - The 128-sector bootstrap formatter and eight-entry root writer remain for
-  bring-up diagnostics; `psdopen` does not use them for the stock-format data
-  volume. Once the partition is explicitly bound, bounded RedSea
+  bring-up diagnostics; neither startup binding nor `psdopen` uses them for the
+  stock-format data volume. Once bound, the Pi backend supports RedSea
   `FileWrite` create/replace, regular-file `FileDel`, `DirMake`, empty-directory
-  deletion, and recursive `DelTree` operations are available within existing
-  directory capacity. The current bridge implements file moves through copy and
-  delete; automatic directory growth is not implemented. The move change has
-  not yet been verified on physical Pi hardware. File and directory deletion tombstone their directory entry
-  and flush before freeing allocation bitmap sectors. A nonempty directory
+  deletion, and recursive `DelTree` within existing directory capacity. Pi
+  automatic directory growth is not implemented. File moves use copy then
+  delete and have not been verified on physical Pi hardware. File and
+  directory deletion tombstone their entry and flush before freeing bitmap
+  sectors. A nonempty directory
   cannot be deleted directly; `DelTree` removes its contents first. If freeing
   fails, sectors leak rather than risking a live entry pointing at free space.
   This is useful writable storage, but not yet complete stock filesystem
@@ -97,15 +115,14 @@ result above; later physical and release evidence is linked there.
   operations with capacity checks and CMD13/DAT-busy flush confirmation.
   Multi-sector backend requests are split into single-sector commands. These
   paths have a fake-controller read/write/flush test but have not yet been
-  validated against a physical Pi SD controller. `psdopen` is the only Pi
-  command that binds this backend, and writes stay inside the MBR type `0xDA`
-  or ZealOS GPT data partition.
+  validated against a physical Pi SD controller. Startup and `psdopen` both
+  bind only the validated MBR type `0xDA` or ZealOS GPT data partition.
 - The current UTM ISO passes a disposable-VirtIO stock RedSea test for
   `FileWrite`, `FileDel`, `DirMake`, refusing a direct nonempty-directory
   delete, empty-directory deletion, recursive `DelTree`, slot/allocation
   reuse, and persistence across a cold QEMU reboot ([acceptance record](acceptance/pi-raw-image-redsea-deltree-candidate-2026-11-12.json)).
-  This validates the filesystem operations over the generic block layer; it
-  does not validate the Pi SDHCI controller or replace physical-card testing.
+This validates the filesystem operations over the generic block layer; it
+does not validate the Pi SDHCI controller or replace physical-card testing.
   A separate current-image probe covers the mounted RedSea `DiskCheck` path and
   `TOSMisc` dispatcher on a disposable VirtIO fixture
   ([acceptance record](acceptance/tosmisc-redsea-current-c161534e-qemu-2026-11-12.json)).
@@ -133,18 +150,22 @@ The image has two MBR partitions:
 1. A 512 MiB FAT32 partition (type `0x0C`) containing Pi firmware/UEFI boot
    files and the ZealOS boot payload.
 2. A ZealOS data partition (type `0xDA`) occupying the rest of the image. Its
-   first region is reserved for RedSea; two 32 MiB append-only source banks
-   live at the end. The builder initializes a full-size RedSea volume with
-   `/Home` and `/Tmp` plus the source-bank headers. These are regions inside
-   one data partition, not additional partitions. The current builder emits
-   MBR, although the runtime scanner also recognizes the ZealOS GPT type GUID.
+   first region is reserved for RedSea, followed by the reserved Pi growth
+   journal and its layout marker; two 32 MiB append-only source banks remain at
+   the end. The builder initializes a full-size RedSea volume with `/Home` and
+   `/Tmp` plus the source-bank headers. These are regions inside one data
+   partition, not additional partitions. The journal is connected to startup
+   recovery and the marked-layout growth path, which still needs Pi runtime
+   acceptance. The current builder emits MBR, although the runtime scanner
+   also recognizes the ZealOS GPT type GUID.
 
-For this development image, boot the card and explicitly run `psdopen` to
-initialize the SD controller and bind the unique ZealOS data partition. Only
-then can generic disk/source commands reach it. The image builder formats the
-RedSea area as a stock-format volume with `/Home` and `/Tmp`. Do not run
-`rspersist` on it: `rspersist` is only for the 128-sector bring-up format.
-After `psdopen`, ordinary `FileWrite` create/replace, regular-file `FileDel`,
+For this development image, startup attempts to initialize the SD controller
+and bind the unique ZealOS data partition. Check the boot output for partition
+and writer status; `psdopen` can retry binding if startup failed. Generic
+disk/source commands reach the card only after successful binding. The image
+builder formats the RedSea area as a stock-format volume with `/Home` and
+`/Tmp`. Do not run `rspersist` on it: `rspersist` is only for the 128-sector
+bring-up format. Ordinary `FileWrite` create/replace, regular-file `FileDel`,
 `DirMake`, empty-directory deletion, and recursive `DelTree` can modify RedSea
 entries; `.ZC` source saves and deletes continue to use the separate source
 banks. Direct deletion refuses nonempty directories. Rename and automatic
@@ -159,11 +180,10 @@ The FAT boot partition is outside the block-device write range.
 
 ### Physical-card acceptance
 
-Use a freshly imaged development card. `psdread` only reads the card; it should
-report a valid partition table with the FAT32 boot partition and one ZealOS data
-partition. Then run `psdopen`; continue only if it reports the data partition
-bound, source banks ready, and full-size RedSea `FileWrite` enabled. The command
-does not format or repartition the card.
+Use a freshly imaged development card. Startup should report a valid ZealOS
+data partition, initialized source banks, and enabled RedSea `FileWrite`.
+`psdread` can inspect the partition table without writes, and `psdopen` can
+retry a failed binding. Neither command formats or repartitions the card.
 
 At the ZealOS prompt, verify an ordinary file in RedSea with:
 
@@ -181,11 +201,12 @@ zcall PiSDPersist
 ```
 
 The function must return `0x2a`. Power down the Pi, boot the same card again,
-run `psdopen` again (the binding is deliberately not automatic), and repeat
-the RedSea read check and the final two source commands. Both the saved file
-and the function must still be present. Successful file writes flush before
-return; power the Pi down before physically removing the card. `zput` exercises
-the source banks, so it does not replace the separate RedSea file check above.
+and repeat the RedSea read check and the final two source commands. Startup
+should bind the data partition automatically; use `psdopen` only if startup
+reports a binding failure. Both the saved file and the function must still be
+present. Successful file writes flush before return; power the Pi down before
+physically removing the card. `zput` exercises the source banks, so it does not
+replace the separate RedSea file check above.
 
 The builder requires `mkfs.fat`, `mcopy`, and `mmd` (Homebrew `dosfstools` and
 `mtools` on macOS). Example, after copying the current FAT boot volume to a
@@ -262,37 +283,20 @@ compare a before/after hash of the card's boot partition and partition table.
 The image build and partition-isolation tests run on the host. USB boot,
 native SD I/O and cold-boot persistence require a physical Pi 4B check.
 
-## Implementation sequence
+## Remaining storage verification
 
-1. Define the bounded block-device interface, partition scanner, and
-   partition-relative volume binding. The Pi SD backend now plugs into that
-   interface only through explicit `psdopen`; UTM remains on VirtIO. Host
-   checks cover both partition discovery and the partition-bounded block I/O.
-2. Implement BCM2711 eMMC2/SDHCI initialization, identification, bounded PIO
-   reads/writes, and flush status. Host tests cover helper logic and fake
-   controller I/O. Run `psdread` and then `psdopen` on a Pi image with the new
-   partition layout to validate physical controller behavior.
-3. The image builder initializes the full-size RedSea volume, `/Home`, `/Tmp`,
-   and both source-bank headers. Validate `zput`/`zload disk:` and cold-boot
-   persistence on Pi. The boot partition remains outside every writable
-   ZealOS range.
-4. Connect normal RedSea operations. Bounded `FileWrite` create/replace,
-   regular-file `FileDel`, `DirMake`, empty-directory deletion, and recursive
-   `DelTree` support are implemented for existing directory capacity. A
-   disposable stock-RedSea probe checks nonempty-delete refusal, recursive
-   deletion, slot/allocation reuse, and cold persistence. Rename and directory
-   growth remain. Keep bootstrap source-bank writes separate from ordinary
-   RedSea files.
-5. Keep the raw-image builder and source the supported Pi firmware package in
-   a repeatable way. The builder lays out both partitions, builds the FAT boot
-   volume from a copied firmware directory and staged payload, initializes the
-   source banks, and formats a RedSea data region with `/Home` and `/Tmp` in
-   the output image.
-   It does not flash a card or initialize SD.
-6. Validate on disposable images first, then on a backed-up microSD: boot,
-   read files, write and reread a test source, cold-reboot, and verify it
-   persists. Finally run representative apps and audio from the writable
-   installation.
+The bounded block-device interface, partition scanner, startup binding,
+ordinary file writes, source-bank persistence, raw image builder, and Pi
+journaled growth implementation are present. Host tests cover partition
+bounds, journal recovery, torn relocation writes, source-bank behavior, and
+the image layout. The full-directory Pi `FileWrite` path has not yet been run
+on a booted Pi image. The next storage acceptance is to run an image-backed
+host harness through the Pi-specific grow and recovery entry points, fill and
+grow root and nested directories, interrupt a journaled write, reboot the
+fixture, and verify every pre-existing and newly written file. Then boot the
+resulting image on a spare Pi card and repeat the write and cold-boot checks,
+checking that the firmware FAT partition remains unchanged. Rename and
+writable USB storage are still outside the implemented feature set.
 
 ## Acceptance boundary
 

@@ -26,6 +26,10 @@ I64 TaskKeyChecks()
     if (!child || ZcTaskRun != -2 || key_child_stage != 1 ||
         !TaskValidate(child))
         return 4;
+    // A task parked in stock KeyGet publishes idle so its parent TaskWait can
+    // finish startup while the terminal waits for the first user keystroke.
+    if (!Bt(&child->task_flags, TASKf_IDLE))
+        return 6;
     MessagePost(child, MESSAGE_KEY_DOWN, 'C', 0x2e);
     if (ZcTaskRun != 1 || key_child_stage != 2 ||
         key_child_value != 'C' || key_child_scan != 0x2e ||

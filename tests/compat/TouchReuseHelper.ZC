@@ -1,0 +1,19 @@
+// Loaded before the instrumented copy of TouchFile in check-touch-reuse.py.
+I64 touch_reuse_happened, touch_reuse_allocation_failed;
+
+U0 TouchReusePressure(U8 *filename)
+{
+    I64 n = StrLen(filename);
+    U8 *allocation = MAlloc(n + 1);
+    if (!allocation)
+    {
+        touch_reuse_allocation_failed = TRUE;
+        return;
+    }
+    if (allocation == filename)
+    {
+        touch_reuse_happened = TRUE;
+        MemSet(allocation, 'X', n);
+    }
+    Free(allocation);
+}

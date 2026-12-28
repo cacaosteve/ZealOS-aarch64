@@ -1,0 +1,27 @@
+/* The ARM64 adapter presents the pinned ZealOS CMemE820 byte layout and
+ * projects the Limine map through the stock MEM_E801/MEM_E820 names. */
+extern U16 MEM_E801[2];
+extern CMemE820 MEM_E820[256];
+extern I64 MemBIOSTotal();
+
+I64 StockMemoryMapChecks()
+{
+  I64 i, usable = 0, total = 0;
+  if (sizeof(CMemE820) != 20)
+    return 0;
+  for (i = 0; i < 256; i++) {
+    if (!MEM_E820[i].type)
+      break;
+    if (MEM_E820[i].type == MEM_E820t_USABLE) {
+      if (MEM_E820[i].len <= 0)
+        return 0;
+      usable++;
+      total += MEM_E820[i].len;
+    }
+  }
+  if (!usable || total <= 0 || MEM_E801[0] > 0x3C00)
+    return 0;
+  if (MemBIOSTotal() < total)
+    return 0;
+  return 42;
+}

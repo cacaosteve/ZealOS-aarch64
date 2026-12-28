@@ -1,0 +1,136 @@
+PASS desktop startup markers (8.1s)
+PASS zstatus: desktop: winmgr=1 gterm=1 windowdemo=0 presented_frames=
+PASS boot graphical terminal window and framebuffer diagnostics
+PASS zload /Tests/ProgramCatalog.ZC: zc: loaded /Tests/ProgramCatalog.ZC
+PASS zc Print("catalog_endian16=%04X\n",EndianU16(0x1234));: catalog_endian16=3412
+PASS zc Print("catalog_endian32=%08X\n",EndianU32(0x12345678));: catalog_endian32=78563412
+PASS zc Print("catalog_endian64=%016X\n",EndianU64(0x0123456789ABCDEF));: catalog_endian64=EFCDAB8967452301
+PASS zcall StockCatalogBFieldChecks: zc => 0x000000000000002a
+PASS zcall StockCatalogExtStrChecks: zc => 0x000000000000002a
+PASS zcall StockCatalogMemoryPoolChecks: zc => 0x000000000000002a
+PASS zcall StockCatalogStaticArraySizeChecks: zc => 0x000000000000002a
+PASS zload /Tests/SourceMacros.ZC: zc: loaded /Tests/SourceMacros.ZC
+PASS zcall StockSourceMacroChecks: zc => 0x000000000000002a
+PASS zcall StockNoWarnChecks: zc => 0x000000000000002a
+PASS zc Print("invalid_no_warn=%d\n",StockCatalogCompile("/Tests/NoWarnInvalid.ZC"));: invalid_no_warn=0
+PASS zc Print("catalog_math=%d\n",StockCatalogMathChecks());: catalog_math=42
+PASS zc Print("psalmody_math=%d\n",StockCatalogPsalmodyNoteMathChecks());: psalmody_math=42
+PASS zc Print("psalmody_sprite_sizes=%d\n",StockCatalogPsalmodySpriteSizeChecks());: psalmody_sprite_sizes=42
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Budget/Load.ZC","/Apps/Budget/Run.ZC"));: catalog_compile=
+COMPILES /Apps/Budget/Run.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/GrModels/Load.ZC","/Apps/GrModels/Run.ZC"));: catalog_compile=
+COMPILES /Apps/GrModels/Run.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/KeepAway/Load.ZC","/Apps/KeepAway/Run.ZC"));: catalog_compile=
+COMPILES /Apps/KeepAway/Run.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Logic/Load.ZC","/Apps/Logic/Run.ZC"));: catalog_compile=
+COMPILES /Apps/Logic/Run.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileAfterLoad("/Apps/Psalmody/Load.ZC","/Apps/Psalmody/Run.ZC"));: catalog_compile=
+COMPILES /Apps/Psalmody/Run.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Span/Load.ZC","/Apps/Span/Run.ZC"));: catalog_compile=
+COMPILES /Apps/Span/Run.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Strut/Load.ZC","/Apps/Strut/Run.ZC"));: catalog_compile=
+COMPILES /Apps/Strut/Run.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/TimeClock/Load.ZC","/Apps/TimeClock/Load.ZC"));: catalog_compile=
+COMPILES /Apps/TimeClock/Load.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Titanium/Load.ZC","/Apps/Titanium/Run.ZC"));: catalog_compile=
+COMPILES /Apps/Titanium/Run.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileAfterLoad("/Apps/ToTheFront/Load.ZC","/Apps/ToTheFront/Run.ZC"));: catalog_compile=
+COMPILES /Apps/ToTheFront/Run.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Vocabulary/Load.ZC","/Apps/Vocabulary/Run.ZC"));: catalog_compile=
+COMPILES /Apps/Vocabulary/Run.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileAfterLoad("/Apps/X-Caliber/Load.ZC","/Apps/X-Caliber/Run.ZC"));: catalog_compile=
+COMPILES /Apps/X-Caliber/Run.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Budget/Load.ZC","/Apps/Budget/BgtAccts.ZC"));: catalog_compile=
+COMPILES /Apps/Budget/BgtAccts.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Budget/Load.ZC","/Apps/Budget/BgtEntry.ZC"));: catalog_compile=
+COMPILES /Apps/Budget/BgtEntry.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Budget/Load.ZC","/Apps/Budget/BgtFile.ZC"));: catalog_compile=
+COMPILES /Apps/Budget/BgtFile.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Budget/Load.ZC","/Apps/Budget/BgtMain.ZC"));: catalog_compile=
+COMPILES /Apps/Budget/BgtMain.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Budget/Load.ZC","/Apps/Budget/BgtStrs.ZC"));: catalog_compile=
+COMPILES /Apps/Budget/BgtStrs.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Budget/Load.ZC","/Apps/Budget/BgtTemplate.ZC"));: catalog_compile=
+COMPILES /Apps/Budget/BgtTemplate.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Budget/Load.ZC","/Apps/Budget/Budget.ZC"));: catalog_compile=
+COMPILES /Apps/Budget/Budget.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Budget/Load.ZC","/Apps/Budget/Install.ZC"));: catalog_compile=
+COMPILES /Apps/Budget/Install.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Budget/Load.ZC","/Apps/Budget/Load.ZC"));: catalog_compile=
+COMPILES /Apps/Budget/Load.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/GrModels/Load.ZC","/Apps/GrModels/BallGen.ZC"));: catalog_compile=
+COMPILES /Apps/GrModels/BallGen.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/GrModels/Load.ZC","/Apps/GrModels/Load.ZC"));: catalog_compile=
+COMPILES /Apps/GrModels/Load.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/GrModels/Load.ZC","/Apps/GrModels/ManGen.ZC"));: catalog_compile=
+COMPILES /Apps/GrModels/ManGen.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/GrModels/Load.ZC","/Apps/GrModels/Models.ZC"));: catalog_compile=
+COMPILES /Apps/GrModels/Models.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/KeepAway/Load.ZC","/Apps/KeepAway/KeepAway.ZC"));: catalog_compile=
+COMPILES /Apps/KeepAway/KeepAway.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/KeepAway/Load.ZC","/Apps/KeepAway/Load.ZC"));: catalog_compile=
+COMPILES /Apps/KeepAway/Load.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Logic/Load.ZC","/Apps/Logic/Load.ZC"));: catalog_compile=
+COMPILES /Apps/Logic/Load.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Logic/Load.ZC","/Apps/Logic/Logic.ZC"));: catalog_compile=
+COMPILES /Apps/Logic/Logic.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileAfterLoad("/Apps/Psalmody/Load.ZC","/Apps/Psalmody/Examples/childish.ZC"));: catalog_compile=
+COMPILES /Apps/Psalmody/Examples/childish.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileDocAfterLoad("/Apps/Psalmody/Load.ZC","/Apps/Psalmody/Examples/night.ZC"));: catalog_compile=
+COMPILES /Apps/Psalmody/Examples/night.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileDocAfterLoad("/Apps/Psalmody/Load.ZC","/Apps/Psalmody/Examples/prosper.ZC"));: catalog_compile=
+COMPILES /Apps/Psalmody/Examples/prosper.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompile("/Apps/Psalmody/Install.ZC"));: catalog_compile=
+COMPILES /Apps/Psalmody/Install.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Psalmody/Load.ZC","/Apps/Psalmody/JukeBox.ZC"));: catalog_compile=
+COMPILES /Apps/Psalmody/JukeBox.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Psalmody/Load.ZC","/Apps/Psalmody/JukePuppet.ZC"));: catalog_compile=
+COMPILES /Apps/Psalmody/JukePuppet.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Psalmody/Load.ZC","/Apps/Psalmody/Load.ZC"));: catalog_compile=
+COMPILES /Apps/Psalmody/Load.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Psalmody/Load.ZC","/Apps/Psalmody/Psalmody.ZC"));: catalog_compile=
+COMPILES /Apps/Psalmody/Psalmody.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Psalmody/Load.ZC","/Apps/Psalmody/PsalmodyCtrls.ZC"));: catalog_compile=
+COMPILES /Apps/Psalmody/PsalmodyCtrls.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Psalmody/Load.ZC","/Apps/Psalmody/PsalmodyDraw.ZC"));: catalog_compile=
+COMPILES /Apps/Psalmody/PsalmodyDraw.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Psalmody/Load.ZC","/Apps/Psalmody/PsalmodyFile.ZC"));: catalog_compile=
+COMPILES /Apps/Psalmody/PsalmodyFile.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Psalmody/Load.ZC","/Apps/Psalmody/PsalmodyMain.ZC"));: catalog_compile=
+COMPILES /Apps/Psalmody/PsalmodyMain.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompile("/Apps/Span/Install.ZC"));: catalog_compile=
+COMPILES /Apps/Span/Install.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Span/Load.ZC","/Apps/Span/Load.ZC"));: catalog_compile=
+COMPILES /Apps/Span/Load.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Span/Load.ZC","/Apps/Span/SpanBridge.ZC"));: catalog_compile=
+COMPILES /Apps/Span/SpanBridge.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Span/Load.ZC","/Apps/Span/SpanDerive.ZC"));: catalog_compile=
+COMPILES /Apps/Span/SpanDerive.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Span/Load.ZC","/Apps/Span/SpanMain.ZC"));: catalog_compile=
+COMPILES /Apps/Span/SpanMain.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Span/Load.ZC","/Apps/Span/SpanNew.ZC"));: catalog_compile=
+COMPILES /Apps/Span/SpanNew.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Strut/Load.ZC","/Apps/Strut/Load.ZC"));: catalog_compile=
+COMPILES /Apps/Strut/Load.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Strut/Load.ZC","/Apps/Strut/Strut.ZC"));: catalog_compile=
+COMPILES /Apps/Strut/Strut.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/TimeClock/Load.ZC","/Apps/TimeClock/Install.ZC"));: catalog_compile=
+COMPILES /Apps/TimeClock/Install.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/TimeClock/Load.ZC","/Apps/TimeClock/TimeClk.ZC"));: catalog_compile=
+COMPILES /Apps/TimeClock/TimeClk.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Titanium/Load.ZC","/Apps/Titanium/Load.ZC"));: catalog_compile=
+COMPILES /Apps/Titanium/Load.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/Titanium/Load.ZC","/Apps/Titanium/Titanium.ZC"));: catalog_compile=
+COMPILES /Apps/Titanium/Titanium.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileAfterLoad("/Apps/ToTheFront/Load.ZC","/Apps/ToTheFront/AIs/Human.ZC"));: catalog_compile=
+COMPILES /Apps/ToTheFront/AIs/Human.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileAfterLoad("/Apps/ToTheFront/Load.ZC","/Apps/ToTheFront/AIs/SimpleAI.ZC"));: catalog_compile=
+COMPILES /Apps/ToTheFront/AIs/SimpleAI.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompile("/Apps/ToTheFront/Install.ZC"));: catalog_compile=
+COMPILES /Apps/ToTheFront/Install.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/ToTheFront/Load.ZC","/Apps/ToTheFront/Load.ZC"));: catalog_compile=
+COMPILES /Apps/ToTheFront/Load.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/ToTheFront/Load.ZC","/Apps/ToTheFront/TTFDraw.ZC"));: catalog_compile=
+COMPILES /Apps/ToTheFront/TTFDraw.ZC
+PASS zc Print("catalog_compile=%d\n", StockCatalogCompileWithAppLoader("/Apps/ToTheFront/Load.ZC","/Apps/ToTheFront/TTFFire.ZC"));: catalog_compile=
+COMPILES /Apps/ToTheFront/TTFFire.ZC

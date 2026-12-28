@@ -1,0 +1,66 @@
+Bool LexFirstRemoveStringEqual(U8 *a, U8 *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return !*a && !*b;
+}
+
+I64 LexFirstRemoveChecks()
+{
+    CCompCtrl *cc = CompCtrlNew("red,green}");
+    U8 *st;
+    I64 len = -1, ok = 1;
+
+    st = LexFirstRemove(cc, ",", &len);
+    ok &= len == 3 && LexFirstRemoveStringEqual(st, "red") && *cc->cur_buf_ptr == ',';
+    Free(st);
+    Lex(cc);
+    ok &= cc->token == ',';
+    Lex(cc);
+    ok &= cc->token == TK_IDENT && LexFirstRemoveStringEqual(cc->cur_str, "green");
+    st = LexFirstRemove(cc, "}", &len);
+    ok &= len == 0 && !*st && *cc->cur_buf_ptr == '}';
+    Free(st);
+    Lex(cc);
+    ok &= cc->token == '}';
+
+    cc->cur_buf_ptr = "tail";
+    st = LexFirstRemove(cc, ",;", &len);
+    ok &= len == 4 && LexFirstRemoveStringEqual(st, "tail") && !*cc->cur_buf_ptr;
+    Free(st);
+    CompCtrlDel(cc);
+
+    cc = CompCtrlNew("}tail");
+    I64 raw = LexCharGet(cc);
+    ok &= raw == '}' && *cc->cur_buf_ptr == 't';
+    Bts(&cc->flags, CCf_USE_LAST_U16);
+    ok &= LexCharGet(cc) == '}' && *cc->cur_buf_ptr == 't';
+    Bts(&cc->flags, CCf_USE_LAST_U16);
+    Lex(cc);
+    ok &= cc->token == '}' && LexFirstRemoveStringEqual(cc->cur_buf_ptr, "tail");
+    CompCtrlDel(cc);
+
+    cc = CompCtrlNew("-12.5,");
+    Lex(cc);
+    F64 angle = LexExpressionF64(cc);
+    ok &= angle == -12.5 && cc->token == ',';
+    CompCtrlDel(cc);
+
+    cc = CompCtrlNew("(12,34)tail");
+    Lex(cc);
+    CD2I32 point2;
+    LexD2I32(cc, &point2);
+    ok &= point2.x == 12 && point2.y == 34 && cc->token == TK_IDENT &&
+          LexFirstRemoveStringEqual(cc->cur_str, "tail");
+    CompCtrlDel(cc);
+
+    cc = CompCtrlNew("(5,8,13)tail");
+    Lex(cc);
+    CD3I32 point3;
+    LexD3I32(cc, &point3);
+    ok &= point3.x == 5 && point3.y == 8 && point3.z == 13 &&
+          cc->token == TK_IDENT && LexFirstRemoveStringEqual(cc->cur_str, "tail");
+    CompCtrlDel(cc);
+    if (ok)
+        return 42;
+    return 0;
+}

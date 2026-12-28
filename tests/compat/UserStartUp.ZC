@@ -123,7 +123,18 @@ I64 UserStartUpChecks()
         HashFind("ST_DOC_CMDS", Fs->hash_table, HTT_DEFINE_STR)) return 9;
     if (!UserStartUpDocumentHas(term, "Public Domain Operating System") ||
         !UserStartUpDocumentHas(term, "Directory of /") ||
-        !UserStartUpDocumentHas(term, "ZealOS ARM64 graphical terminal")) return 3;
+        !UserStartUpDocumentHas(term, "Help & Index"))
+    {
+        "startup text: title=%d directory=%d help=%d\n",
+            UserStartUpDocumentHas(term, "Public Domain Operating System"),
+            UserStartUpDocumentHas(term, "Directory of /"),
+            UserStartUpDocumentHas(term, "Help & Index");
+        return 3;
+    }
+    // Stock HomeSys prints sys_os_version_nice after StartUpTasks returns.
+    if (!sys_os_version_nice || !*sys_os_version_nice ||
+        !StrFind("\t", sys_os_version_nice) ||
+        !UserStartUpDocumentHas(term, sys_os_version_nice)) return 21;
     if (!ZcTaskWaitTimeout(term, 100, TRUE)) return 4;
     return 42;
 }

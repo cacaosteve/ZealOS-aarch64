@@ -1,0 +1,8 @@
+// ConversionScript uses the stock Find and FR functions from Find.ZC.
+#include "/System/Utils/Find"
+#include "/System/Utils/ConversionScript"
+
+I64 StockConversionScriptCompileChecks()
+{
+    return 42;
+}

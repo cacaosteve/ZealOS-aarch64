@@ -10,6 +10,11 @@ Normal builds use vendored files and need neither a sibling checkout nor network
 
 Port changes:
 
+- Generate direct comparisons for sparse switch cases instead of allocating a
+  jump-table slot for every value between the lowest and highest case. Dense
+  switches retain the existing table dispatch. Case ranges and table filling
+  handle the signed 64-bit endpoints without overflow; an implicit case after
+  the maximum value is rejected.
 - Let the ARM64 host attach the real DolDoc reader to nested include frames
   after document startup. Owned readers close at normal EOF and compiler
   cleanup; their managed allocations participate in statement rollback.
@@ -24,6 +29,9 @@ Port changes:
   lowering, including its pointer-width result. Loading an intermediate
   two-dimensional row as a pointer read its first element instead, breaking
   `CGrGlobals` brush bounds and other inline member arrays.
+- Lower ZealOS's address-of form for integer bit-index constants as the
+  immediate index. This supports stock calls such as `Bt(&flags, &SPf_SEL)`;
+  ordinary pointer address-of still uses the existing pointer lowering paths.
 
 - Accept standalone `"";` as an empty Print while retaining the dynamic-format
   prefix form `"" format, args;`. Popup-generated source can contain an empty
@@ -66,7 +74,8 @@ Port changes:
 - Restore preprocessor branch state for false `#if` conditions and accept
   ZealOS's quoted `#define "Help/Category"` metadata form.
 - Parse ZealOS `_intern` and named `_extern`/`_import` declarations. Preserve
-  an existing host function binding only when the redeclared signature agrees;
+  symbolic and macro-expanded numeric intrinsic identifiers; preserve an
+  existing host function binding only when the redeclared signature agrees;
   reject calls to unbound ARM64 intrinsics or named external symbols, and use
   of unbound external data.
 - Reset ARM64 emitter instruction tracking for each top-level IR instruction;
@@ -75,7 +84,11 @@ Port changes:
   expression's freed IR must not receive FP-register save bits in a later
   prologue.
 - Reject guest try/catch until its runtime exists.
-- Reject FS/GS accesses: task segment semantics are not implemented here.
+- Native AArch64 FS/GS segment-register loads are not implemented. Stock
+  `Fs->field` and `Gs->field` source spellings can resolve through the bound
+  zero-argument intrinsics where both declarations are available, but the
+  startup `__DIR__` path still has an unresolved null task-context load; see
+  the direct StartOS acceptance record.
 - Emit declaration-time stores for complete one-dimensional local scalar array
   brace initializers, so values can come from the current call frame.
 - Accept ZealOS file-scope array lists that omit the opening brace while still

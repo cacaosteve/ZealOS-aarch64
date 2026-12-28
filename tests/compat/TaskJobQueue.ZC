@@ -79,7 +79,7 @@ I64 TaskJobQueueChecks()
 {
     I64 value = 40;
     CJob *job, *free_job;
-    CTask *children[8];
+    CTask *children[12];
     I64 i, child_count;
     if (mp_count != 1 || JobQueue(&JobCall, &value) ||
         JobQueue(&JobCall, &value, 1, 0) ||
@@ -97,7 +97,7 @@ I64 TaskJobQueueChecks()
     if (!free_job || ZcTaskRun || job_call_count != 2 || JobResScan(free_job))
         return 4;
     child_count = 0;
-    for (i = 0; i < 8; i++) {
+    for (i = 0; i < 12; i++) {
         children[i] = Spawn(&JobHold);
         if (!children[i]) break;
         child_count++;

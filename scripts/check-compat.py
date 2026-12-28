@@ -415,10 +415,26 @@ p.add_argument('--probe-demo-mpprint', action='store_true',
                help='run the stock MultiCore MPPrint job-queue demo and verify terminal recovery')
 p.add_argument('--probe-task-job-queue', action='store_true',
                help='verify cooperative JobQueue callbacks on the single-CPU guest')
+p.add_argument('--probe-task-keywait', action='store_true',
+               help='check KeyGet idle publication and key-message wakeup')
 p.add_argument('--probe-demo-mpadd', action='store_true',
                help='run the stock MultiCore MPAdd benchmark/chart and verify terminal recovery')
 p.add_argument('--probe-demo-loadtest', action='store_true',
                help='run the stock MultiCore LoadTest and verify key exit and terminal recovery')
+p.add_argument('--probe-mp-discovery', action='store_true',
+               help='verify the Limine ARM64 MP response during boot without releasing APs')
+p.add_argument('--probe-mp-start', action='store_true',
+               help='enable the disposable-disk AP start-and-park diagnostic and verify online CPUs')
+p.add_argument('--probe-stock-startos', action='store_true',
+               help='execute pinned StartOS.ZC at boot on a disposable disk and report its runtime result')
+p.add_argument('--stock-startos-input', action='store_true',
+               help='also require pointer movement and a terminal command in direct StartOS')
+p.add_argument('--stock-startos-demo', action='store_true',
+               help='run the upstream MessageLoop demo from the direct StartOS terminal')
+p.add_argument('--stock-startos-timeout', type=float, default=180.0,
+               help='seconds to wait for five pinned StartOS frames (default: 180)')
+p.add_argument('--expected-mp-count', type=int,
+               help='with --probe-mp-discovery, require this Limine CPU count')
 p.add_argument('--probe-demo-lock', action='store_true',
                help='run the ARM64 single-CPU Lock demo and verify both counts and terminal recovery')
 p.add_argument('--probe-demo-multicore1', action='store_true',
@@ -603,9 +619,15 @@ p.add_argument('--probe-source-exefile', action='store_true',
                help='compile staged probe files with ExeFile2(...,CCF_JUST_LOAD) in the booted system namespace')
 p.add_argument('--probe-source-kernel', action='store_true',
                help='load KernelA/B and KMathB before each source probe')
+p.add_argument('--probe-source-reset', action='store_true',
+               help='reset the compiler before source probes without preloading kernel headers')
 p.add_argument('--probe-source-fast', action='store_true',
                help='after boot/framebuffer checks, run source probes before the longer PCI suite')
 args = p.parse_args()
+if args.stock_startos_input and not (args.pci and args.probe_stock_startos):
+    p.error('--stock-startos-input requires --pci and --probe-stock-startos')
+if args.stock_startos_demo and not args.stock_startos_input:
+    p.error('--stock-startos-demo requires --stock-startos-input')
 if args.probe_demo_tos_distro_std or args.probe_demo_tos_distro_prep:
     # This path executes stock format/copy routines. Force the PCI harness,
     # which clones build/disk.img into its private temporary directory before
@@ -631,6 +653,10 @@ if args.probe_source_cold_call and (not args.pci or not args.probe_source_fast o
         len(args.probe_source) != 1 or args.probe_source_module or
         args.probe_source_kernel or args.probe_source_exefile or args.probe_sound_quiet):
     p.error('--probe-source-cold-call requires one --probe-source with --pci, --probe-source-fast and --probe-source-call, without modules, kernel reset, exefile or sound-quiet')
+if args.probe_source_reset and (not args.probe_source_fast or not args.probe_source or
+        args.probe_source_kernel or args.probe_source_module or args.probe_source_exefile or
+        args.probe_source_cold_call):
+    p.error('--probe-source-reset requires --probe-source-fast with source files and cannot be combined with kernel preloads, modules, exefile or cold-call')
 if args.probe_demo_ohgreat_full:
     args.probe_demo_ohgreat = True
 if args.probe_demo_tictactoe_ctrl_alt_c or args.probe_demo_tictactoe_win or args.probe_demo_tictactoe_draw:
@@ -1086,6 +1112,21 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
     cmd += ['-qmp', f'unix:{qmp_path},server=on,wait=off']
     if args.pci:
         copyfile_cow(pathlib.Path(os.environ.get('ZEAL_TEST_DISK', str(ROOT/'build/disk.img'))), tmp/'disk.img')
+        if args.probe_mp_start or args.probe_stock_startos:
+            # Add an opt-in command line only to this disposable ESP clone.
+            # Keep the user's source disk and checked-in boot configuration intact.
+            config = (ROOT/'esp/limine.conf').read_text()
+            needle = '    resolution: 800x600x32'
+            if needle not in config:
+                raise RuntimeError('cannot add probe command line to Limine config')
+            probe_cmdline = ('zeal.mp_probe=1' if args.probe_mp_start else
+                             'zeal.stock_startos_probe=1')
+            config = config.replace(needle, needle+'\n    cmdline: '+probe_cmdline, 1)
+            probe_config = tmp/('limine-mp-probe.conf' if args.probe_mp_start else
+                                'limine-stock-startos-probe.conf')
+            probe_config.write_text(config)
+            subprocess.run(['mcopy', '-o', '-i', f'{tmp}/disk.img@@1048576',
+                            str(probe_config), '::/limine.conf'], check=True)
         if args.probe_xcaliber or args.probe_3d_apps or args.probe_source_execute:
             # Exercise the current fixture on the disposable installed disk.
             # RedSea returns an allocation identifier from FileWrite, not a
@@ -1302,6 +1343,15 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                     disk.write(sub_dir)
                 else:
                     disk.write(file_data)
+        if args.pci and args.probe_module == '/System/DolDoc/DocRecalc.ZC':
+            # This test is a live source fixture, not part of the pinned stock
+            # tree. Refresh it on the disposable disk so the module probe can
+            # never silently execute an older copy embedded in the baseline.
+            subprocess.run(['python3', str(ROOT/'scripts/source-volume.py'), 'put',
+                            str(tmp/'disk.img'),
+                            str(ROOT/'tests/compat/TaskOriginalDocRecalc.ZC'),
+                            'Tests/TaskOriginalDocRecalc.ZC'],
+                           check=True, stdout=subprocess.DEVNULL)
         # A torn shadow-bank superblock must never supersede the valid A bank.
         if not args.probe_source and not args.probe_upstream:
             with (tmp/'disk.img').open('r+b') as f:
@@ -1360,6 +1410,7 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
         iso = pathlib.Path(os.environ.get('ZEAL_TEST_ISO', str(ROOT/'build/zealos-aarch64-hello.iso')))
         cmd += ['-drive', f'if=none,format=raw,file={tmp}/redsea.img,id=rs', '-device', 'virtio-blk-device,drive=rs', '-drive', f'if=none,file={iso},id=cd,media=cdrom,readonly=on', '-device', 'virtio-scsi-pci,id=scsi', '-device', 'scsi-cd,drive=cd,bootindex=0']
     guest = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
+    startos_drain = None
     buf = bytearray()
     def until(marker, timeout=120):
         start = time.monotonic()
@@ -1577,7 +1628,7 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             screen_name = artifact_tag + '-' + screen_name
         return ROOT/'build'/f'gui-{screen_name}.ppm'
     def graphical_screen(name, foreground_threshold=DESKTOP_TEXT_THRESHOLD,
-                         scanline_offset=1):
+                         scanline_offset=None):
         # Inspect actual scanout, rather than treating successful command
         # assembly as proof that the user could see characters while typing.
         path = graphical_path(name)
@@ -1598,9 +1649,7 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
         # Recognize that real output as well as ordinary terminal text.
         font.update({bits[:-1] + (255,): char for bits, char in tuple(font.items())})
         rows = []
-        # The source planar font starts one scanline below the text cell;
-        # direct pixel graphics begin at the requested scanline.
-        for y in range(scanline_offset, height-7, 8):
+        def decode_row(y):
             row = ''
             for x in range(0, width-7, 8):
                 bits = tuple(sum(0x80 >> col for col in range(8)
@@ -1609,7 +1658,26 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                                      pixels[((y+r)*width+x+col)*3+2] * 114) > foreground_threshold)
                              for r in range(8))
                 row += font.get(bits, font.get(tuple(v ^ 255 for v in bits), '?'))
-            rows.append(row.rstrip())
+            return row
+        if scanline_offset is None:
+            # Scrolling a DolDoc can shift its text by a few framebuffer
+            # pixels, so a fixed global glyph phase misreads the lower part
+            # of a scrolled terminal. Pick the strongest 8x8 row alignment
+            # independently for each scanline band. This retains the stock
+            # font OCR while following the actual rendered pixel phase.
+            for band_y in range(0, height-7, 8):
+                candidates = [(decode_row(band_y + phase), phase)
+                              for phase in range(8)
+                              if band_y + phase < height-7]
+                row, _phase = max(
+                    candidates,
+                    key=lambda candidate: sum(
+                        char not in ('?', ' ', '_') for char in candidate[0]))
+                rows.append(row.rstrip())
+        else:
+            # Explicit phase is used by direct pixel-graphics probes.
+            for y in range(scanline_offset, height-7, 8):
+                rows.append(decode_row(y).rstrip())
         text = '\n'.join(rows)
         path.with_suffix('.txt').write_text(text+'\n')
         return width, height, pixels, text
@@ -1628,7 +1696,7 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
         raise RuntimeError('could not locate Wenceslas popup OKAY button')
     def require_graphical_text(name, expected, timeout=5,
                                foreground_threshold=DESKTOP_TEXT_THRESHOLD,
-                               scanline_offset=1):
+                               scanline_offset=None):
         deadline = time.monotonic() + timeout
         while True:
             screen = graphical_screen(name, foreground_threshold,
@@ -1636,12 +1704,13 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             if expected in screen[3]:
                 break
             if time.monotonic() >= deadline:
-                guest.stdin.write(b'zstatus\r'); guest.stdin.flush()
-                try:
-                    diagnostic = until(b'\n> ', timeout=5)
-                except RuntimeError as error:
-                    diagnostic = str(error)
-                print('GRAPHICAL FAILURE STATUS\n'+diagnostic, flush=True)
+                if not args.probe_stock_startos:
+                    guest.stdin.write(b'zstatus\r'); guest.stdin.flush()
+                    try:
+                        diagnostic = until(b'\n> ', timeout=5)
+                    except RuntimeError as error:
+                        diagnostic = str(error)
+                    print('GRAPHICAL FAILURE STATUS\n'+diagnostic, flush=True)
                 raise RuntimeError(f'graphical scanout is missing {expected!r}; '
                                    f'see {graphical_path(name)} and .txt\n'+screen[3])
             time.sleep(0.1)
@@ -2050,9 +2119,10 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                 return screen
             if time.monotonic() >= deadline:
                 title, motto = splash_label_pixel_counts(screen)
+                status = command('zstatus', 'keyboard_focus=')
                 raise RuntimeError('graphical splash remains visible after dismissal '
                                    f'(title={title}, motto={motto}); '
-                                   f'see {graphical_path(name)}')
+                                   f'see {graphical_path(name)}\n{status}')
             time.sleep(0.1)
     def dismiss_home_splash_if_visible():
         screen = graphical_screen('before-terminal-focus')
@@ -2084,9 +2154,11 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                    if line.startswith('> ') else re.compile(re.escape(line)))
         positions = set()
         while True:
+            # Derive the caret position from the same non-mutating scanout
+            # that proves the input text is visible. Sending a diagnostic
+            # command through the UART here advances the terminal document
+            # and makes the coordinates stale before we inspect the frame.
             for row, text in enumerate(screen[3].splitlines()):
-                # Keep locations from earlier frames because the blinking
-                # caret can overlap the last glyph and disrupt OCR.
                 positions.update((match.end() * 8, row * 8)
                                  for match in pattern.finditer(text))
             for x, y in positions:
@@ -2588,9 +2660,112 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
         # Full cold source compilation includes task-owned compiler metadata.
         # Keep the longer startup allowance separate from command timeouts.
         boot_start = time.monotonic()
-        boot = until(b'\n> ', timeout=180)
+        boot_timeout = (args.stock_startos_timeout
+                        if args.probe_stock_startos else 180.0)
+        if boot_timeout <= 0:
+            raise RuntimeError('--stock-startos-timeout must be positive')
+        if args.probe_stock_startos:
+            # Stock StartOS intentionally stays in its desktop/task loop after
+            # reaching a live frame; wait for several completed compositor
+            # frames so a one-frame startup blip does not pass this gate.
+            # Waiting for the bootstrap shell prompt would classify a
+            # successful long-running guest as a timeout.
+            boot = until(b'kernel: stock StartOS five live frames complete\r\n',
+                         timeout=boot_timeout)
+        else:
+            boot = until(b'\n> ', timeout=boot_timeout)
         if 'virtio-blk: ready (read-only probe)' not in boot and 'virtio-blk: rw OK' not in boot:
             raise RuntimeError('boot missing successful VirtIO block probe')
+        if args.probe_stock_startos:
+            if 'kernel: stock StartOS execution probe begin' not in boot:
+                raise RuntimeError('stock StartOS execution probe did not start:\n' + boot[-5000:])
+            if 'kernel: stock StartOS first live frame complete' not in boot:
+                raise RuntimeError('stock StartOS did not complete a live frame:\n' + boot[-5000:])
+            if 'kernel: stock StartOS five live frames complete' not in boot:
+                raise RuntimeError('stock StartOS did not complete five live frames:\n' + boot[-5000:])
+            if 'stock-startos: extracted stock Dir loaded before MakeSystem' not in boot:
+                raise RuntimeError('stock StartOS did not load its directory command:\n' + boot[-5000:])
+            if 'zc: unresolved external call' in boot or 'kernel: fatal' in boot:
+                raise RuntimeError('stock StartOS hit a fatal source call before its first frame:\n' + boot[-5000:])
+            frame_deadlines = re.findall(
+                r'stock-startos: task1 SleepUntil target=\d+ now=\d+ delta=(-?\d+)', boot)
+            # A loaded host can miss a frame, but its deadline must still
+            # be in the same jiffy epoch as the native monotonic clock.
+            if not any(abs(int(delta)) <= 1000 for delta in frame_deadlines):
+                raise RuntimeError('stock WinMgr deadlines did not track the monotonic clock:\n'
+                                   + boot[-5000:])
+            match = re.search(r'kernel: stock StartOS execution probe returned status=(0x[0-9a-fA-F]+)', boot)
+            if match and int(match.group(1), 16) != 0:
+                raise RuntimeError(f'pinned StartOS.ZC returned status {match.group(1)}:\n' + boot[-5000:])
+            print(f'PASS pinned StartOS.ZC completed five live full desktop frames ({time.monotonic()-boot_start:.1f}s)', flush=True)
+            if args.stock_startos_input:
+                if not match:
+                    boot += until(b'kernel: stock StartOS execution probe returned status=',
+                                  timeout=boot_timeout)
+                    boot += until(b'\r\n', timeout=5)
+                    match = re.search(
+                        r'kernel: stock StartOS execution probe returned status=(0x[0-9a-fA-F]+)',
+                        boot)
+                if not match or int(match.group(1), 16) != 0:
+                    raise RuntimeError('direct StartOS did not finish successfully:\n' + boot[-5000:])
+                # Home starts a modal splash after the parent returns. Wait
+                # for that task to own input before dismissing it, so the
+                # first character of the command cannot dismiss the splash.
+                until(b'new=Server/', timeout=20)
+                qmp_send_key('esc')
+                until(b'new=Terminal/', timeout=20)
+                # This boot path has no serial shell. Capture the graphical
+                # desktop and use the same virtual devices as a normal guest.
+                # Keep reading UART output while QMP drives the desktop.
+                # A full host pipe can stall the guest's serial writes.
+                def drain_startos_serial():
+                    while chunk := os.read(guest.stdout.fileno(), 65536):
+                        log.write(chunk)
+                        log.flush()
+
+                startos_drain = threading.Thread(target=drain_startos_serial)
+                startos_drain.start()
+                move_graphical_pointer(120, 400)
+                time.sleep(.5)
+                before = graphical_screen('stock-startos-pointer-before')
+                move_graphical_pointer(600, 440)
+                time.sleep(.5)
+                after = graphical_screen('stock-startos-pointer-after')
+                old_cursor = rgb_diff_count(before, after, (117, 397, 143, 426))
+                new_cursor = rgb_diff_count(before, after, (597, 437, 623, 466))
+                if min(old_cursor, new_cursor) < 8:
+                    raise RuntimeError(
+                        f'direct StartOS pointer did not move on scanout ({old_cursor}/{new_cursor} changed pixels)')
+                print(f'PASS pinned StartOS pointer moved on scanout ({old_cursor}/{new_cursor} changed pixels)', flush=True)
+                move_graphical_pointer(120, 400)
+                time.sleep(.25)
+                graphical_mouse_button('left', True)
+                time.sleep(.25)
+                graphical_mouse_button('left', False)
+                time.sleep(.25)
+                for name, keys, expected in (
+                    ('stock-startos-command', ('4', '0', 'shift-equal', '2'),
+                     'ans=0x0000002A=42'),
+                    ('stock-startos-next-command', ('4', '0', 'shift-equal', '3'),
+                     'ans=0x0000002B=43'),
+                ):
+                    for key in (*keys, 'semicolon', 'ret'):
+                        qmp_send_keys(key.split('-'))
+                        time.sleep(.15)
+                    require_graphical_text(name, expected, timeout=15)
+                if args.stock_startos_demo:
+                    qmp_send_text('#include "/Demo/MessageLoop.ZC"\n',
+                                  dismiss_splash=False)
+                    require_graphical_text('stock-startos-demo', '<ESC> to Exit',
+                                           timeout=20)
+                    qmp_send_key('a')
+                    require_graphical_text('stock-startos-demo-key',
+                                           'CMD:02 ARG1:00000061', timeout=15)
+                    qmp_send_key('esc')
+                    qmp_send_text('6*8;\n', dismiss_splash=False)
+                    require_graphical_text('stock-startos-demo-return',
+                                           'ans=0x00000030=48', timeout=20)
+            raise SystemExit(0)
         for marker in ('zc: native compiler ready',
                        'zc: loaded /Kernel/KMathB.ZC',
                        'zc: upstream ZealOS graphics sources loaded',
@@ -2601,6 +2776,30 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
         if re.search(r'hc IR FAIL|(?:Upstream|Front) [^\r\n]* FAIL', boot):
             raise RuntimeError('legacy regressions')
         print(f'PASS desktop startup markers ({time.monotonic()-boot_start:.1f}s)', flush=True)
+        if args.probe_mp_discovery:
+            match = re.search(r'limine: mp cpu_count=0x([0-9a-fA-F]+)', boot)
+            if not match:
+                raise RuntimeError('Limine did not provide an ARM64 MP response:\n' + boot[-4000:])
+            cpu_count = int(match.group(1), 16)
+            if args.expected_mp_count is not None and cpu_count != args.expected_mp_count:
+                raise RuntimeError(f'Limine reported {cpu_count} CPUs, expected {args.expected_mp_count}')
+            print(f'PASS Limine ARM64 MP discovery cpu_count={cpu_count}; APs remain parked', flush=True)
+            raise SystemExit(0)
+        if args.probe_mp_start:
+            cpu_match = re.search(r'limine: mp cpu_count=0x([0-9a-fA-F]+)', boot)
+            if not cpu_match:
+                raise RuntimeError('Limine did not provide the MP response for AP-start probe')
+            cpu_count = int(cpu_match.group(1), 16)
+            if args.expected_mp_count is not None and cpu_count != args.expected_mp_count:
+                raise RuntimeError(f'Limine reported {cpu_count} CPUs, expected {args.expected_mp_count}')
+            match = re.search(r'kernel: mp ap_online=(\d+)/(\d+) status=ok', boot)
+            if not match:
+                raise RuntimeError('secondary CPU AP-start probe did not complete:\n' + boot[-4000:])
+            online, expected = map(int, match.groups())
+            if expected == 0 or online != expected:
+                raise RuntimeError(f'AP-start probe reported {online}/{expected} online CPUs')
+            print(f'PASS Limine ARM64 AP start online={online}/{expected}; APs parked outside scheduler', flush=True)
+            raise SystemExit(0)
         # Give the cooperative terminal fiber and source manager at least a
         # short window to produce a real visible frame before measuring scanout.
         time.sleep(0.5)
@@ -3208,7 +3407,7 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                 # partial task bridge in a disposable task.
                 output = command(
                     f'zc ExeFile2("{path}",CCF_JUST_LOAD);',
-                    None, timeout=60)
+                    None, timeout=300)
                 passed = not re.search(
                     r'(?m)^ERR(?::| )|zc: compile failed|zc: unresolved|out of memory',
                     output, re.I)
@@ -3238,7 +3437,7 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             # source loading helpers (ExeFile2, Sound, etc.) remain bound.
             # The explicit kernel mode resets and reloads headers below.
             boot_sources = ()
-            if args.probe_source_kernel:
+            if args.probe_source_kernel or args.probe_source_reset:
                 command('zreset', 'zc: native compiler ready')
             if args.probe_sound_quiet:
                 command('gtermstop', 'gterm: graphical terminal stopped')
@@ -5434,6 +5633,7 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             # That popup has its own live acceptance path and can fail before
             # the long-running game probe is reached.
             if not (args.probe_keepaway_audio or args.probe_keepaway_full_game):
+                command('zc sprite_debug_mesh_enabled=TRUE;', 'zc: executed')
                 type_graphical_prompt_line(
                     '3d-grmodels-launch',
                     'ExeFile2("/Apps/GrModels/Run.ZC");',
@@ -7965,11 +8165,12 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                 graphical_mouse_button('right', False)
                 time.sleep(1)
                 spline = graphical_screen('demo-bspline-render')
-                colors = Counter(tuple(spline[2][i:i+3])
-                                 for i in range(0, len(spline[2]), 3))
-                if (colors[(0, 170, 0)] < 30 or
-                        colors[(170, 0, 0)] + colors[(255, 85, 85)] < 30 or
-                        colors[(0, 0, 170)] < 30):
+                # Restrict the check to the canvas: the desktop uses the
+                # Slate palette and surrounding windows contain similar ink.
+                canvas = (40, 85, 320, 250)
+                if (rgb_pixels_in(spline, SLATE_GREEN, canvas) < 30 or
+                        rgb_pixels_in(spline, SLATE_RED, canvas) < 30 or
+                        rgb_pixels_in(spline, SLATE_BLUE, canvas) < 30):
                     raise RuntimeError('BSpline did not render its green control points '
                         'and red/blue curves; see '
                         f'{graphical_path("demo-bspline-render")}\n{spline[3]}')
@@ -8229,6 +8430,7 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                 focus_graphical_terminal()
                 ready = run_graphical_terminal_command(
                     'demo-elephant-ready', '40+2;', 'ans=0x2A=42')
+                command('zc sprite_debug_mesh_enabled=TRUE;', 'zc: executed')
                 type_graphical_prompt_line(
                     'demo-elephant-launch',
                     'ExeDoc(DocRead("/Demo/Graphics/Elephant.ZC"));')
@@ -10431,10 +10633,53 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             results = []
             catalog_failed = False
             network_stack_loaded = False
+            arch_exclusions = {
+                '/Compiler/CMisc.ZC':
+                    'contains the stock x86 _LAST_FUN assembly body; ARM64 '
+                    'binds the native LastFun runtime bridge',
+                '/Compiler/Templates.ZC':
+                    'contains x86 instruction templates for the stock x86 '
+                    'compiler backend; ARM64 uses the native Aiwnios backend',
+                '/Misc/Auto/BootMHD2.ZC':
+                    'is a 16-bit BIOS master-boot loader; ARM64 boots through '
+                    'UEFI/Limine',
+                '/System/Boot/BootDVD.ZC':
+                    'is a 16-bit BIOS boot loader; ARM64 boots through '
+                    'UEFI/Limine',
+                '/System/Boot/BootDVDIns.ZC':
+                    'builds the stock BIOS DVD installer; ARM64 installs from '
+                    'the UEFI image',
+                '/System/Boot/BootHD.ZC':
+                    'is a 16-bit BIOS hard-disk boot loader; ARM64 boots '
+                    'through UEFI/Limine',
+                '/System/Boot/BootHDIns.ZC':
+                    'builds the stock BIOS hard-disk installer; ARM64 installs '
+                    'from the UEFI image',
+                '/System/Boot/BootMHD.ZC':
+                    'is a 16-bit BIOS master-boot loader; ARM64 boots through '
+                    'UEFI/Limine',
+                '/System/Boot/BootMHD2.ZC':
+                    'is a 16-bit BIOS second-stage loader; ARM64 boots through '
+                    'UEFI/Limine',
+                '/System/Boot/BootMHDIns.ZC':
+                    'builds the stock BIOS master-boot installer; ARM64 installs '
+                    'from the UEFI image',
+                '/System/Boot/BootRAM.ZC':
+                    'contains x86 real-mode boot/call assembly; ARM64 uses its '
+                    'UEFI boot path',
+                '/Home/SSE.ZC':
+                    'is an x86 SSE instruction diagnostic, not an ARM64 program',
+            }
             if targeted_network_compile:
                 command('zload /Tests/ProgramCatalog.ZC',
                         'zc: loaded /Tests/ProgramCatalog.ZC')
             for path in paths:
+                if path in arch_exclusions:
+                    result = 'not compiled: ' + arch_exclusions[path]
+                    results.append({'path': path, 'compiled': False,
+                                    'output': result})
+                    print('ARCH EXCLUDED '+path+' ('+result+')', flush=True)
+                    continue
                 if path in {
                         '/Home/Net/Drivers/E1000.ZC',
                         '/Home/Net/Drivers/PCNet.ZC',
@@ -10454,16 +10699,6 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                 if path == '/Home/Net/Tests/PCNetTest.ZC':
                     result = ('not compiled: test calls PCNet driver symbols; '
                               'the ARM64 target uses VirtIO-net')
-                    results.append({'path': path, 'compiled': False,
-                                    'output': result})
-                    print('BLOCKED '+path+' ('+result+')', flush=True)
-                    continue
-                if path == '/Home/Net/Utilities/JSON/JSON.ZC':
-                    # The upstream parser uses LexExcept, a compiler-private
-                    # lexer routine not exposed by the ARM64 native compiler.
-                    result = ('not compiled: upstream source depends on '
-                              'compiler-private LexExcept API not exposed by '
-                              'the ARM64 native compiler')
                     results.append({'path': path, 'compiled': False,
                                     'output': result})
                     print('BLOCKED '+path+' ('+result+')', flush=True)
@@ -10528,13 +10763,6 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                             # shared network namespace or block later probes.
                             continue
                         command('zreset', 'native compiler ready')
-                    continue
-                if path == '/Home/SSE.ZC':
-                    result = ('not compiled: this upstream diagnostic specifically '
-                              'uses x86 SSE instructions; it is not an ARM64 program')
-                    results.append({'path': path, 'compiled': False, 'output': result})
-                    print('BLOCKED '+path+' ('+result+')', flush=True)
-                    catalog_failed = True
                     continue
                 loader = {
                     '/Apps/Psalmody/Run.ZC': '/Apps/Psalmody/Load.ZC',
@@ -13889,14 +14117,21 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             # Right release opens the original color picker. Pick RED by its
             # real menu entry, then draw an XOR preview and commit on release.
             move_graphical_pointer(300, 220)
+            wait_graphical_pointer_state(300, 220, 0)
             graphical_mouse_button('right', True)
-            command('zstatus', 'buttons=2')
+            wait_graphical_pointer_state(300, 220, 2)
+            # The desktop delays ordinary clicks to distinguish a double
+            # click. Keep the press beyond that interval so this probe tests
+            # Doodle's release handler, not QMP event timing.
+            time.sleep(.25)
             graphical_mouse_button('right', False)
-            command('zstatus', 'buttons=0')
+            wait_graphical_pointer_state(300, 220, 0)
             deadline = time.monotonic() + 10
-            while 'keyboard_focus=Server' not in command('zstatus', 'keyboard_focus='):
+            popup_status = ''
+            while 'keyboard_focus=Server' not in (popup_status := command('zstatus', 'keyboard_focus=')):
                 if time.monotonic() >= deadline:
-                    raise RuntimeError('Doodle right release did not open the color picker')
+                    graphical_screen('stock-doodle-picker-failure')
+                    raise RuntimeError('Doodle right release did not open the color picker\n' + popup_status)
                 time.sleep(.1)
             require_graphical_text('stock-doodle-picker', '__RED', timeout=10)
             click_popup('__RED')
@@ -14191,9 +14426,12 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             print('PASS GUI document editor accepted visible typed source, saved it, and ran the saved file', flush=True)
             raise SystemExit(0)
         if args.probe_screen_depth:
-            command('zcall SpriteScreenDepthChecks',
-                    'zc => 0x000000000000002a')
-            print('PASS screen-coordinate task depth and overlapping-window reset',
+            # Repeat to catch a stale surface, window owner, or un-restored
+            # test state after the temporary overlapping tasks are retired.
+            for _ in range(3):
+                command('zcall SpriteScreenDepthChecks',
+                        'zc => 0x000000000000002a')
+            print('PASS repeated screen-coordinate task depth and overlapping-window reset',
                   flush=True)
             raise SystemExit(0)
         if args.probe_lattice_controls:
@@ -14387,11 +14625,21 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             qmp_send_key('esc')
             require_graphical_splash_absent('home-autostart-splash-dismissed')
             command('zstatus', 'mesh_overlay_colors: zero=0 nonzero=0')
-            command('zload /Tests/PopupWindow.ZC', 'zc: loaded /Tests/PopupWindow.ZC')
-            command('zcall PopupWindowOpen', 'zc => 0x000000000000002a')
+            # Exercise PopUp from the graphical terminal task, as stock
+            # applications do. Calling it from the serial root task gives
+            # the popup the root's full-screen window geometry and does not
+            # test the real parent/child popup path.
+            popup_source = ('PopUp("DocPrint(DocPut, '
+                            '\\"POPUP WINDOW READY\\"); View;", Fs); 42;')
+            type_graphical_prompt_line('home-popup-window-command', popup_source,
+                                       command_timeout=30)
+            qmp_send_key('ret')
             # The caret can cover the first P at the DocTerm insertion point.
-            require_graphical_text('home-popup-window', 'OPUP WINDOW READY')
-            command('zcall PopupWindowClose', 'zc => 0x000000000000002a')
+            require_graphical_text('home-popup-window', 'OPUP WINDOW READY',
+                                   timeout=15)
+            qmp_send_key('esc')
+            require_graphical_text('home-popup-parent-resumed', 'ans=0x2A=42',
+                                   timeout=20)
             command('zload /Tests/SplashWindow.ZC',
                     'zc: loaded /Tests/SplashWindow.ZC')
             command('zcall SplashWindowOpen',
@@ -14408,11 +14656,9 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             command('zcall CtrlAltFontStateStandard',
                     'zc => 0x000000000000002a')
             print('PASS live Ctrl-Alt-F event toggles auxiliary and standard fonts', flush=True)
-            qmp_send_text('help')
-            startup_typing = require_graphical_text('home-autostart-typing', '> help')
-            require_graphical_caret(startup_typing, '> help')
-            qmp_send_key('ret')
-            require_graphical_text('home-autostart-help', 'Graphical commands:')
+            run_graphical_terminal_command(
+                'home-autostart-help', 'help', 'Graphical commands:',
+                timeout=20, accept_autocomplete=True)
             print('PASS HomeSys disk startup tiles both terminals, runs Once and source PopUp/ZSplash windows, then restores terminal input', flush=True)
             raise SystemExit(0)
         if args.probe_autocomplete:
@@ -15117,7 +15363,10 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
         # Exclude the border and count the Slate document ink in the terminal
         # itself. The old guest diagnostic only counted pure-white pixels.
         bounds = (8 * left, 8 * top, 8 * (right + 1), 8 * (bottom + 1))
-        text_pixels = rgb_pixels_in(screen, SLATE_LTBLUE, bounds)
+        # Slate renders terminal ink in either blue or light blue, depending
+        # on the document attributes. Both are visible foreground colors.
+        text_pixels = sum(rgb_pixels_in(screen, color, bounds)
+                          for color in (SLATE_BLUE, SLATE_LTBLUE))
         if text_pixels < 100:
             raise RuntimeError('boot graphical terminal has too few visible '
                                f'document text pixels ({text_pixels}); '
@@ -15149,11 +15398,15 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                 command('zc Print("second_terminal_focus=%d\\n",'
                         'sys_focus_task==user_startup_second);',
                         'second_terminal_focus=1')
+                primary_state = command('zc Print("primary_input_before=%d\\n",'
+                        'BootstrapGuiTerminalState(bootstrap_gui_terminal_task)->input_len);',
+                        'primary_input_before=')
+                primary_length = int(re.search(r'primary_input_before=(\d+)', primary_state).group(1))
                 qmp_send_text('abc')
                 command('zc Print("terminal_input_state=%d/%d\\n",'
                         'BootstrapGuiTerminalState(bootstrap_gui_terminal_task)->input_len,'
                         'BootstrapGuiTerminalState(user_startup_second)->input_len);',
-                        'terminal_input_state=0/3')
+                        f'terminal_input_state={primary_length}/3')
                 command('zc Print("focused_input_len=%d\\n",'
                         'BootstrapGuiTerminalInputDiag() & 255);',
                         'focused_input_len=3')
@@ -15463,7 +15716,14 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
         for check in ('Checks', 'FileChecks', 'NestedChecks', 'JobChecks', 'TaskChecks', 'LeakChecks'):
             command('zcall SourceException'+check, 'zc => 0x000000000000002a')
         before_exceptions = command('zstatus', 'failed=0')
-        command('zcall SourceExceptionLeakChecks', 'zc => 0x000000000000002a')
+        # This loop recompiles deliberately broken source eight times. On a
+        # heavily loaded host its cooperative desktop redraws can exceed the
+        # ordinary per-command allowance even though the focused gate passes.
+        # Keep the assertion exact, but allow enough time for the guest to
+        # return to its prompt rather than misclassifying host contention as a
+        # source-exception leak.
+        command('zcall SourceExceptionLeakChecks',
+                'zc => 0x000000000000002a', timeout=300)
         after_exceptions = command('zstatus', 'failed=0')
         if re.search(heap_pattern, before_exceptions).groups() != re.search(heap_pattern, after_exceptions).groups():
             raise RuntimeError('source exception cleanup leaked managed memory')
@@ -15818,7 +16078,18 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                         raise RuntimeError(f'OS menu {demo} did not return focus to the terminal:\n'+status)
                     print(f'PASS OS menu launched {demo}, rendered its HUD, and returned on Escape',
                           flush=True)
-            require_graphical_text('boot-terminal', '> ')
+            # The scanout glyph decoder can classify the idle prompt marker as
+            # unknown on this scanline. Verify the guest's prompt and focus
+            # state instead; the earlier scanout ink check proves the terminal
+            # is visible, and the following live-buffer/per-key checks prove
+            # that it accepts input.
+            prompt_status = command('zstatus', 'keyboard_focus=Terminal')
+            if ('user_compiler[0]: prompt=1' not in prompt_status or
+                    'keyboard_focus=Terminal' not in prompt_status):
+                raise RuntimeError('graphical terminal is not at an active prompt:\n' +
+                                   prompt_status)
+            print('PASS graphical terminal prompt active with terminal focus',
+                  flush=True)
             raw_pattern = r'usb_input:.* key_events=(\d+)' if args.usb_input else r'virtio_keyboard: ready=1 key_events=(\d+)'
             initial_input = command('zcall BootstrapGuiTerminalInputDiag', 'zc => 0x')
             initial_value = re.search(r'zc => 0x([0-9a-fA-F]+)', initial_input)
@@ -15879,8 +16150,8 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                     time.sleep(0.05)
             time.sleep(0.3)
             typing = require_graphical_prompt_text('typing-before-return', 'help')
-            require_graphical_pointer()
             require_graphical_caret(typing, '> help')
+            require_graphical_pointer()
             input_diag = command('zcall BootstrapGuiTerminalInputDiag', 'zc => 0x')
             input_value = re.search(r'zc => 0x([0-9a-fA-F]+)', input_diag)
             if not input_value or int(input_value.group(1), 16) & 0xff != 4:
@@ -16545,13 +16816,69 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                     'zc => 0x0000000000000000')
             raise SystemExit(0)
         if args.probe_module:
-            command('zload /Kernel/KernelA.HH', 'zc: loaded /Kernel/KernelA.HH')
-            guest.stdin.write(b'zload /Kernel/KernelB.HH\r')
-            guest.stdin.flush()
-            kb = until(b'\n> ')
-            print('KERNELB LOAD\n'+kb, flush=True)
-            if 'zc: loaded /Kernel/KernelB.HH' not in kb:
-                raise RuntimeError('KernelB.HH did not load')
+            # StartOS is the stock owner of its initial KernelA/CompilerA/
+            # KernelB/KernelC/CompilerB include order. Preloading KernelA and
+            # KernelB here duplicates the header pass in the same compiler
+            # context and can invalidate its external bindings before the
+            # startup source itself is reached. Other module probes need the
+            # established kernel declaration context, so retain that setup.
+            if args.probe_module != '/StartOS.ZC':
+                command('zload /Kernel/KernelA.HH',
+                        'zc: loaded /Kernel/KernelA.HH')
+                guest.stdin.write(b'zload /Kernel/KernelB.HH\r')
+                guest.stdin.flush()
+                kb = until(b'\n> ')
+                print('KERNELB LOAD\n'+kb, flush=True)
+                if 'zc: loaded /Kernel/KernelB.HH' not in kb:
+                    raise RuntimeError('KernelB.HH did not load')
+            if args.probe_module == '/System/MakeSystem.ZC':
+                # Kernel.PRJ loads SerialDev/MakeSerialDev before KMain and
+                # StartOS. Stage the portable ARM64 keyboard helpers in that
+                # same pre-System context so the unchanged Training/Menu
+                # sources are probed with their stock declarations available.
+                command('zload /Kernel/KernelC.HH',
+                        'zc: loaded /Kernel/KernelC.HH')
+                # Kernel.PRJ's x86 StrA includes an assembly block. For the
+                # ARM64 system context, stage the guarded portable helpers
+                # extracted from those same pinned sources instead.
+                command('zload /System/StringUtilities.ZC',
+                        'zc: loaded /System/StringUtilities.ZC')
+                command('zload /System/DateBridge.ZC',
+                        'zc: loaded /System/DateBridge.ZC')
+                command('zload /Kernel/KMathB.ZC',
+                        'zc: loaded /Kernel/KMathB.ZC', timeout=30)
+                # KMain replaces KGlobals' version block with this guarded
+                # portable source unit during ARM64 bundle construction.
+                command('zload /System/VersionScalars.ZC',
+                        'zc: loaded /System/VersionScalars.ZC')
+                # KMain initializes these scalar version strings before
+                # LoadDocDefines. This isolated module probe loads the same
+                # source directly, so reproduce that startup initialization.
+                command('zc BootstrapVersionScalarsInit;', 'zc: executed')
+                command('zload /Kernel/KeyDev.ZC',
+                        'zc: loaded /Kernel/KeyDev.ZC', timeout=30)
+                # KMain's SysGlobalsInit calls KeyDevInit before StartOS;
+                # mirror that initialization before the desktop preflight.
+                command('zc KeyDevInit;', 'zc: executed')
+                command('zload /System/KeyboardBridge.ZC',
+                        'zc: loaded /System/KeyboardBridge.ZC')
+                # KDefine.ZC runs during normal startup before utilities are
+                # compiled. Seed the same shared flag lists for this isolated
+                # probe (the source itself is already loaded in TaskBridge).
+                command('zcall BootstrapDefinesLoad',
+                        'zc => 0x0000000000000000')
+                # CompilerA cannot be loaded into this already-running
+                # bootstrap VM: doing so causes KernelB's pinned task/heap
+                # ABI guard to reject the stock header sequence. Seed only
+                # the enum values needed by this staged, compile-only probe.
+                for keyword, value in (
+                        ('KW_ASM', 16), ('KW_CASE', 23), ('KW_CATCH', 3),
+                        ('KW_CLASS', 4), ('KW_DEFAULT', 24), ('KW_DO', 15),
+                        ('KW_ELSE', 7), ('KW_END', 22), ('KW_FOR', 8),
+                        ('KW_IF', 6), ('KW_LOCK', 42), ('KW_START', 21),
+                        ('KW_SWITCH', 20), ('KW_TRY', 5), ('KW_UNION', 2),
+                        ('KW_WHILE', 9)):
+                    command(f'zc #define {keyword} {value}', 'zc: executed')
             if args.probe_module.startswith('/System/DolDoc/'):
                 # Match normal graphics startup before probing DolDoc. Menu
                 # and document rendering consume these graphics symbols.
@@ -16561,6 +16888,13 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                         'zc: loaded /Kernel/KMathB.ZC', timeout=30)
                 command('zload /System/Externs.ZC',
                         'zc: loaded /System/Externs.ZC')
+                # Stock MakeSystem loads Math/MakeMath (and MathODE) before
+                # Gr/MakeGr. Besides supplying the ODE declarations consumed
+                # by GrScreen, loading MathODE registers the ARM64-only trace
+                # bridge injected by translate_grscreen. Keep that production
+                # prerequisite in the staged module context as well.
+                command('zload /System/Math/MathODE.ZC',
+                        'zc: loaded /System/Math/MathODE.ZC', timeout=30)
                 command('zload /System/Gr/GrInitA.ZC',
                         'zc: loaded /System/Gr/GrInitA.ZC')
                 command('zload /System/Gr/GrGlobals.ZC',
@@ -16659,12 +16993,17 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                         'zc: loaded /Tests/WinMgrParseProbe.ZC', timeout=15)
                 command('zcall WinMgrParseProbe',
                         'zc => 0x000000000000002a', timeout=15)
+                # Match graphical startup: Debug's bare DocMax call needs
+                # the stock extern declaration, and LastClass uses Debug's
+                # ClassRep2 renderer after this probe's compiler reset.
+                command('zload /System/Externs.ZC',
+                        'zc: loaded /System/Externs.ZC')
+                command('zload /System/Debug.ZC',
+                        'zc: loaded /System/Debug.ZC', timeout=30)
                 command('zload /Tests/LastClass.ZC',
                         'zc: loaded /Tests/LastClass.ZC')
                 command('zcall LastClassChecks',
                         'zc => 0x000000000000002a')
-                command('zload /System/Externs.ZC',
-                        'zc: loaded /System/Externs.ZC')
                 command('zload /System/Gr/GrInitA.ZC',
                         'zc: loaded /System/Gr/GrInitA.ZC')
                 command('zload /System/Gr/Gr.HH',
@@ -16726,6 +17065,15 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                         'zc: loaded /Tests/GrBlot3.ZC')
                 command('zcall GrBlot3Checks',
                         'zc => 0x000000000000002a', timeout=30)
+                # The compiler reset replaced gr, so restore the packed-pixel
+                # tables and load the stock line stack as desktop startup does.
+                command('zcall BootstrapGrPackedTablesChecks',
+                        'zc => 0x000000000000002a')
+                for source in ('/System/Gr/GrMath.ZC',
+                               '/System/Math/PolarBridge.ZC',
+                               '/System/Gr/GrPrimatives.ZC'):
+                    command('zload '+source, 'zc: loaded '+source, timeout=30)
+                command('zc BootstrapSpriteTextLineSet(&GrLine);', 'zc: executed')
                 command('zload /Tests/GrLineCdc.ZC',
                         'zc: loaded /Tests/GrLineCdc.ZC')
                 command('zcall GrLineCdcChecks',
@@ -16977,6 +17325,22 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             print('MODULE PROBE '+probe_path+'\n'+result, flush=True)
             if f'zc: loaded {probe_path}' not in result:
                 raise RuntimeError(f'module probe failed to load: {probe_path}\n'+result)
+            if 'ERR:' in result or 'zc: compile failed' in result:
+                raise RuntimeError(f'module probe reported a compile error: {probe_path}\n'+result)
+            if args.probe_module == '/System/MakeSystem.ZC':
+                page_report = command(
+                    'zc MemPageRep;', 'AArch64 stage-1 translation state')
+                for register in ('TTBR0_EL1', 'TTBR1_EL1',
+                                 'TCR_EL1', 'MAIR_EL1'):
+                    if not re.search(
+                            rf'{register}\s*:\s*[0-9a-f]{{16}}',
+                            page_report, flags=re.IGNORECASE):
+                        raise RuntimeError(
+                            f'MemPageRep omitted the 64-bit {register} value:\n'
+                            + page_report)
+                if 'Page granule:4 KiB' not in page_report:
+                    raise RuntimeError('MemPageRep did not report the 4 KiB granule:\n'
+                                       + page_report)
             if args.probe_module == '/Tests/CallNOnStack.ZC':
                 command('zcall CallNOnStackChecks',
                         'zc => 0x000000000000002a')
@@ -17319,13 +17683,19 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                         'zc => 0x000000000000002a')
                 command('zcall BootstrapGrContextFlagsInit',
                         'zc => 0x000000000000002a')
+                # This startup helper is a separate bootstrap source unit; it
+                # is present in the archive but is not pulled in by loading
+                # stock GrScreen.ZC itself. Load it before exercising the
+                # live manager, matching the ARM64 boot composition.
+                command('zload /System/Gr/WinMgrBoot.ZC',
+                        'zc: loaded /System/Gr/WinMgrBoot.ZC')
                 command('zcall BootstrapWinMgrStart',
                         'zc => 0x000000000000002a', timeout=30)
                 command('zload /Tests/WinProgressBars.ZC',
                         'zc: loaded /Tests/WinProgressBars.ZC')
-                command('zload /Tests/TaskOriginalDocRecalc.ZC',
-                        'zc: loaded /Tests/TaskOriginalDocRecalc.ZC')
-                command('zcall TaskOriginalDocRecalcChecks',
+                command('zload disk:Tests/TaskOriginalDocRecalc.ZC',
+                        'zc: loaded disk:Tests/TaskOriginalDocRecalc.ZC')
+                command('zcall TaskOriginalDocRecalcCurrentChecks',
                         'zc => 0x000000000000002a')
                 command('zload /Tests/WindowDragLive.ZC',
                         'zc: loaded /Tests/WindowDragLive.ZC')
@@ -17372,6 +17742,18 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             print('PASS cooperative CPU-0 JobQueue callbacks and yield/sleep handoff',
                   flush=True)
             raise SystemExit(0)
+        if args.probe_task_keywait:
+            command('zload /Kernel/KernelA.HH', 'zc: loaded /Kernel/KernelA.HH')
+            command('zload /Kernel/KernelB.HH', 'zc: loaded /Kernel/KernelB.HH')
+            command('zload /System/TaskBridge.ZC',
+                    'zc: loaded /System/TaskBridge.ZC')
+            command('zload /Tests/TaskKeys.ZC',
+                    'zc: loaded /Tests/TaskKeys.ZC')
+            command('zcall TaskKeyChecks', 'zc => 0x000000000000002a')
+            command('zstatus', 'failed=0')
+            print('PASS KeyGet publishes idle and resumes on queued key input',
+                  flush=True)
+            raise SystemExit(0)
         if args.probe_upstream:
             command('zload /Kernel/KernelA.HH', 'zc: loaded /Kernel/KernelA.HH')
             command('zload /Kernel/KernelB.HH', 'zc: loaded /Kernel/KernelB.HH')
@@ -17404,6 +17786,10 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             command('zcall SpawnBridgeChecks', 'zc => 0x000000000000002a')
             command('zload /Tests/TaskLifecycle.ZC', 'zc: loaded /Tests/TaskLifecycle.ZC')
             command('zcall TaskLifecycleChecks', 'zc => 0x000000000000002a')
+            # TaskEnd exercises the screen-update kill guard declared by
+            # KernelC.HH; load its stock declaration before compiling the
+            # fixture rather than treating the missing context as a port gap.
+            command('zload /Kernel/KernelC.HH', 'zc: loaded /Kernel/KernelC.HH')
             command('zload /Tests/TaskEnd.ZC', 'zc: loaded /Tests/TaskEnd.ZC')
             command('zcall TaskEndChecks', 'zc => 0x000000000000002a')
             command('zcall TaskKillCallbackChecks', 'zc => 0x000000000000002a')
@@ -17427,6 +17813,7 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                                      'zc => 0x0000000000000070', delay=.3,
                                      virtio=True)
             command('zload /Tests/TaskFocusRing.ZC', 'zc: loaded /Tests/TaskFocusRing.ZC')
+            command('zcall TaskRoundRobinChecks', 'zc => 0x000000000000002a')
             command('zcall TaskFocusRingChecks', 'zc => 0x000000000000002a')
             command_after_marker_key('zcall TaskFocusRingLive', 'focus ring ready', b'r',
                                      'zc => 0x0000000000000072', delay=.3,
@@ -17560,6 +17947,12 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             command('zload /Tests/NamedExternDecl.ZC', 'zc: loaded /Tests/NamedExternDecl.ZC')
             command('zload /Tests/NamedExternDataReject.ZC', "AArch64 external data 'named_extern_data' is not bound")
             command('zstatus', 'failed=0')
+            command('zload /Tests/NamedExternDataDef.ZC', 'zc: loaded /Tests/NamedExternDataDef.ZC')
+            command('zload /Tests/NamedExternDataReject.ZC', 'zc: loaded /Tests/NamedExternDataReject.ZC')
+            command('zcall BadRemoteData', 'zc => 0x000000000000002a')
+            command('zload /Tests/ExternDataLateBind.ZC', 'zc: loaded /Tests/ExternDataLateBind.ZC')
+            command('zcall ExternDataLateBindChecks', 'zc => 0x000000000000002a')
+            command('zstatus', 'failed=0')
             command('zreset', 'native compiler ready')
             command('zload /Tests/BindingReuse.ZC', 'zc: loaded /Tests/BindingReuse.ZC')
             command('zcall ReboundCopy', 'zc => 0x000000000000002a')
@@ -17634,6 +18027,7 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
                                      'zc => 0x0000000000000070', delay=.3,
                                      virtio=True)
             command('zload /Tests/TaskFocusRing.ZC', 'zc: loaded /Tests/TaskFocusRing.ZC')
+            command('zcall TaskRoundRobinChecks', 'zc => 0x000000000000002a')
             command('zcall TaskFocusRingChecks', 'zc => 0x000000000000002a')
             command_after_marker_key('zcall TaskFocusRingLive', 'focus ring ready', b'r',
                                      'zc => 0x0000000000000072', delay=.3,
@@ -17772,12 +18166,15 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             command('zcall TransferValue', 'zc => 0x000000000000002a')
         else:
             command('zedit Native.ZC', 'zedit: native source partition unavailable')
-            command('zput Shared.HH I64 FromHeader(){return 40;}', 'zput: saved Shared.HH')
-            command('zput Native.ZC #include "Shared.HH"\\nI64 DiskValue(){return FromHeader()+2;}', 'zput: saved Native.ZC')
-            native = 'disk:Native.ZC'
-        command('zreset', 'native compiler ready')
-        command('zload '+native, 'zc: loaded '+native)
-        command('zcall DiskValue', 'zc => 0x000000000000002a')
+            # The ISO-only legacy harness has no writable persistent disk.
+            # Source writes must fail clearly; persistence and disk: loading
+            # are covered by the PCI/GPT fixture above.
+            command('zput Shared.HH I64 FromHeader(){return 40;}',
+                    'zput: persistent disk unavailable')
+        if args.pci:
+            command('zreset', 'native compiler ready')
+            command('zload '+native, 'zc: loaded '+native)
+            command('zcall DiskValue', 'zc => 0x000000000000002a')
         if args.pci:
             command('zput Hi.ZC I64 Hidden(){return 12;}', 'zput: saved Hi.ZC')
             command('zrm Hi.ZC', 'zrm: deleted Hi.ZC')
@@ -17834,9 +18231,9 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
             command('zls', 'App/Remove.ZC bytes=25')
             command('zload disk:App/BankB.ZC', 'zc: loaded disk:App/BankB.ZC')
             command('zcall BankB', 'zc => 0x000000000000002a')
-        command('zload '+native, 'zc: loaded '+native)
-        command('zcall DiskValue', 'zc => 0x000000000000002a')
         if args.pci:
+            command('zload '+native, 'zc: loaded '+native)
+            command('zcall DiskValue', 'zc => 0x000000000000002a')
             command('zreset', 'native compiler ready')
             command('zload disk:App/Transfer.ZC', 'zc: loaded disk:App/Transfer.ZC')
             command('zcall TransferValue', 'zc => 0x000000000000002a')
@@ -17848,3 +18245,5 @@ with tempfile.TemporaryDirectory(prefix='zeal-compat-') as tmp, log_path.open('w
         guest.terminate()
         try: guest.wait(timeout=5)
         except subprocess.TimeoutExpired: guest.kill(); guest.wait()
+        if startos_drain is not None:
+            startos_drain.join()

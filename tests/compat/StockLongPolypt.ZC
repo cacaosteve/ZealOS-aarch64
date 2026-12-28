@@ -1,0 +1,13 @@
+// A packed point-path record may cross the raster work-slice boundary.
+I64 StockLongPolyptChecks()
+{
+    CDC *dc=DCNew(32,32); U8 *s; I32 n=480000,v; I64 bytes=(3*480000+7)/8,tail,result=42;
+    if (!dc) return 1;
+    s=CAlloc(13+bytes+10); if (!s) {DCDel(dc);return 1;}
+    MemSet(dc->body,0,dc->width_internal*dc->height); dc->color=7;
+    s[0]=SPT_POLYPT; MemCopy(s+1,&n,4); v=20; MemCopy(s+5,&v,4); MemCopy(s+9,&v,4);
+    tail=13+bytes; s[tail]=SPT_PT; v=31; MemCopy(s+tail+1,&v,4);
+    v=0; MemCopy(s+tail+5,&v,4); Sprite3(dc,0,0,0,s);
+    if (dc->body[31]!=7) result=2;
+    Free(s); DCDel(dc); return result;
+}

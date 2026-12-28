@@ -1,0 +1,53 @@
+// Stock Touch functions from /System/BlkDev/ZDiskA.ZC. The ARM64 DirNew
+// bridge uses full_name, so keep that string alive until its call returns.
+U0 TouchFile(U8 *filename, U8 *attr, CDate cdt=I64_MIN)
+{
+	CDrive		*drive = Letter2Drive(*filename);
+	CDirEntry	 de;
+	U8			*cur_dir = StrNew(filename), buf[STR_LEN];
+
+	if (FileFind(filename, &de, FUF_JUST_FILES))
+	{
+		if (!StrCompare(attr, "+?"))
+			"%-48ts %s\n", filename, FlagsStrPrint(buf, Define("ST_FILE_ATTRS"), de.attr);
+		else
+		{
+			StrFirstRemove(cur_dir, ":");
+			StrLastRemove(cur_dir, "/");
+			if (!*cur_dir)
+				StrCopy(cur_dir, "/");
+			FlagsScan(&de.attr, Define("ST_FILE_ATTRS"), attr);
+			if (cdt == I64_MIN)
+				de.datetime = Now;
+			else
+				de.datetime = cdt;
+			DirNew(drive, cur_dir, &de, FALSE);
+		}
+		Free(de.full_name);
+	}
+	else
+		PrintErr("File not found: \"%s\".\n", filename);
+	Free(cur_dir);
+}
+public U0 Touch(U8 *files_find_mask="*", U8 *attr="+?", U8 *fu_flags=NULL, CDate cdt=I64_MIN)
+{/*Touch file attributes and DateTime.
+Default lists attributes.
+attr: "+?" =show current
+"+T" =resident
+$LK,"RS_ATTR_READ_ONLY",A="MN:RS_ATTR_READ_ONLY"$  $LK,"ST_FILE_ATTRS",A="MN:ST_FILE_ATTRS"$
+To Set DateL:
+Touch(filename,"",,datetime);
+*/
+	I64			 fuf_flags = 0;
+	CDirEntry	*tmpde, *tmpde1;
+
+	FlagsScan(&fuf_flags, Define("ST_FILE_UTIL_FLAGS"), "+f+F");
+	FlagsScan(&fuf_flags, Define("ST_FILE_UTIL_FLAGS"), fu_flags);
+	tmpde=tmpde1 = FilesFind(files_find_mask, fuf_flags);
+	while (tmpde)
+	{
+		TouchFile(tmpde->full_name, attr, cdt);
+		tmpde = tmpde->next;
+	}
+	DirTreeDel(tmpde1);
+}

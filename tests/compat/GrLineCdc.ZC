@@ -17,7 +17,7 @@ I64 GrLineCdcChecks()
     if (dc->body[2 * dc->width_internal + 9] != 0)
         return 4;
 
-    // A shallow diagonal must follow the inclusive integer Bresenham path.
+    // Match stock Line's fixed-point interpolation and inclusive endpoint.
     DCFill(dc, 0);
     dc->color.c0.color = 4;
     dc->color.c0.rop = ROPB_EQU;
@@ -27,13 +27,17 @@ I64 GrLineCdcChecks()
         for (x = 0; x < 32; x++)
         {
             expected = 0;
-            if ((x == 2 && y == 12) ||
-                    (x == 3 && y == 13) || (x == 4 && y == 13) ||
-                    (x == 5 && y == 14) || (x == 6 && y == 14) ||
-                    (x == 7 && y == 15) || (x == 8 && y == 15))
+            if ((x == 2 && y == 12) || (x == 3 && y == 12) ||
+                    (x == 4 && y == 13) || (x == 5 && y == 13) ||
+                    (x == 6 && y == 14) || (x == 7 && y == 14) ||
+                    (x == 8 && y == 15))
                 expected = 4;
             if (dc->body[y * dc->width_internal + x] != expected)
+            {
+                Print("line mismatch %d,%d actual=%d expected=%d\n", x, y,
+                      dc->body[y * dc->width_internal + x], expected);
                 return 38;
+            }
         }
 
     // Source dither selects the secondary color from pixel parity per line.
@@ -54,7 +58,7 @@ I64 GrLineCdcChecks()
     }
     dc->color.c1.rop = 0;
 
-    // The per-pixel depth test must preserve the pre-existing front sample.
+    // Stock GrLine temporarily disables depth testing and restores the buffer.
     depth = MAlloc(dc->width_internal * dc->height * sizeof(I32));
     if (!depth)
         return 41;
@@ -69,14 +73,11 @@ I64 GrLineCdcChecks()
         return 42;
     for (x = 2; x <= 6; x++)
     {
+        expected = I32_MAX;
         if (x == 4)
-        {
-            if (dc->body[7 * dc->width_internal + x] != 0 ||
-                    depth[7 * dc->width_internal + x] != 2)
-                return 43;
-        }
-        else if (dc->body[7 * dc->width_internal + x] != 10 ||
-                depth[7 * dc->width_internal + x] != 5)
+            expected = 2;
+        if (dc->body[7 * dc->width_internal + x] != 10 ||
+                depth[7 * dc->width_internal + x] != expected)
             return 44;
     }
     dc->depth_buf = NULL;
@@ -96,11 +97,12 @@ I64 GrLineCdcChecks()
     dc->thick = 3;
     if (!GrLine(dc, 12, 2, 12, 6))
         return 7;
+    // Stock GrLine is a two-dimensional primitive and ignores dc->thick.
     for (y = 2; y <= 6; y++)
         for (x = 10; x <= 14; x++)
-            if ((11 <= x <= 13 &&
+            if ((x == 12 &&
                     dc->body[y * dc->width_internal + x] != 9) ||
-                (!(11 <= x <= 13) &&
+                (x != 12 &&
                     dc->body[y * dc->width_internal + x] != 0))
                 return 8;
 
@@ -146,8 +148,7 @@ I64 GrLineCdcChecks()
 			dc->body[4 * dc->width_internal] != 3 ||
 			dc->body[4 * dc->width_internal + 1] != 0)
 		return 15;
-	// Thick opaque-mask brush strokes stamp through GrPlot1; the brush's
-	// background pixels are opaque and may overwrite earlier parallel stamps.
+	// GrLine ignores thickness and stamps the selected point through GrPlot1.
 	DCFill(dc, 0);
 	dc->color.c0.color = 7;
 	dc->color.c0.rop = ROPB_EQU;
@@ -161,18 +162,22 @@ I64 GrLineCdcChecks()
 	for (y = 4; y <= 8; y++)
 		for (x = 9; x <= 12; x++)
 		{
-			if (x == 10 && y == 7)
+			if (x == 10 && y == 6)
 			{
 				if (dc->body[y * dc->width_internal + x] != 1)
 					return 21;
 			}
-			else if (x == 11 && y == 7)
+			else if (x == 11 && y == 6)
 			{
 				if (dc->body[y * dc->width_internal + x] != 3)
 					return 22;
 			}
 			else if (dc->body[y * dc->width_internal + x])
+			{
+				Print("unexpected brush pixel %d,%d=%d\n", x, y,
+				      dc->body[y * dc->width_internal + x]);
 				return 24;
+			}
 		}
 	DCFill(dc, 0);
 	dc->thick = 1;

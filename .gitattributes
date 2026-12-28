@@ -1,2 +1,4 @@
 # Hash-pinned upstream originals must retain their exact bytes.
 upstream/pinned/** -whitespace
+# Unified patches require space-prefixed blank context lines.
+third_party/aiwnios/PORT.patch -whitespace

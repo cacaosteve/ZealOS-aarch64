@@ -1,6 +1,21 @@
 // Smoke coordinate math and a plain-text layout pass from unchanged DocRecalc.ZC.
 extern I64 ZcFbTextCellsDrawn();
 extern I64 ZcFbTextPixel(I64 x, I64 y);
+extern I64 ZcFbGraphColor(I64 color);
+extern Bool ZcTaskFrameRun();
+extern U8 bootstrap_graphics_pixels[GR_WIDTH * GR_HEIGHT];
+extern U32 bootstrap_present_raw[GR_WIDTH * GR_HEIGHT];
+
+Bool TaskOriginalScanoutPixelMatches(I64 x, I64 y, U8 color)
+{//Compare CDC index, staged palette conversion, and presented pixel in-frame.
+    I64 index;
+    if (x < 0 || x >= GR_WIDTH || y < 0 || y >= GR_HEIGHT)
+        return FALSE;
+    index = y * GR_WIDTH + x;
+    return bootstrap_graphics_pixels[index] == color &&
+           bootstrap_present_raw[index] == ZcFbGraphColor(color) &&
+           ZcFbTextPixel(x, y) == ZcFbGraphColor(color);
+}
 
 U0 WindowRedrawPark(U8 *data)
 {
@@ -211,9 +226,24 @@ I64 BootstrapDocClickDispatchChecks(CTask *task, CDoc *doc,
     Bool old_right_double, old_right_down_sent;
     I64 result = 0;
 
-    if (!TaskValidate(task) || !doc || doc->doc_signature != DOC_SIGNATURE_VAL ||
-        !entry || task->server_ctrl.next_waiting != &task->server_ctrl)
+    if (!TaskValidate(task))
         return 1;
+    if (!doc || doc->doc_signature != DOC_SIGNATURE_VAL)
+        return 2;
+    if (!entry)
+        return 3;
+    // A real tablet can enqueue one coalesced motion while cursor/layout
+    // checks run. Ignore that pointer-only traffic before injecting our click.
+    while (task->server_ctrl.next_waiting != &task->server_ctrl &&
+           task->server_ctrl.next_waiting->job_code == JOBT_MESSAGE &&
+           task->server_ctrl.next_waiting->message_code == MESSAGE_MS_MOVE)
+    {
+        job = task->server_ctrl.next_waiting;
+        QueueRemove(job);
+        JobDel(job);
+    }
+    if (task->server_ctrl.next_waiting != &task->server_ctrl)
+        return 4;
     old_focus = sys_focus_task;
     old_inhibit = task->win_inhibit;
     old_buttons = bootstrap_mouse_last_buttons;
@@ -350,7 +380,7 @@ I64 BootstrapDocClickDispatchChecks(CTask *task, CDoc *doc,
     return 42;
 }
 
-I64 TaskOriginalDocRecalcChecks()
+I64 TaskOriginalDocRecalcCurrentChecks()
 {
     CDoc *doc, *cursor_result;
     CDocEntry *entry, *old_cur_entry;
@@ -360,6 +390,7 @@ I64 TaskOriginalDocRecalcChecks()
     CCtrl *old_ctrl_head, *old_ctrl_tail, *hscroll, *vscroll;
     U0 (*old_root_draw)(CTask *task, CDC *dc);
     I64 x, y, old_left, old_right, old_top, old_bottom;
+    I64 graphics_red, graphics_green;
     I64 old_width, old_height, old_scroll_x, old_scroll_y;
     I64 old_display_flags, old_win_inhibit, old_text_attr;
     I64 old_text_cells, outside_pixel;
@@ -378,7 +409,11 @@ I64 TaskOriginalDocRecalcChecks()
     if (!doc || doc->doc_signature != DOC_SIGNATURE_VAL)
         return 1;
     Fs->put_doc = Fs->display_doc = doc;
-    DocPrint(doc, "x");
+    // Keep the target cursor cell inside the text run and on a real second
+    // line. Stock DocRecalc's FIND_CURSOR pass snaps an out-of-range request
+    // to the nearest text cursor, so a one-character, one-line fixture cannot
+    // verify the intended column and row mapping.
+    DocPrint(doc, "xyz\nabc");
     entry = doc->head.next;
     if (entry == doc)
         return 2;
@@ -645,6 +680,9 @@ I64 TaskOriginalDocRecalcChecks()
     }
     if (doc->x != cursor_line_start + 2)
     {
+        Print("DocRecalc cursor x mismatch: got=%d expected=%d line_start=%d scroll=%d\n",
+              doc->x, cursor_line_start + 2, cursor_line_start,
+              Fs->scroll_x);
         doc->x = old_doc_x;
         doc->y = old_doc_y;
         doc->flags = old_doc_flags;
@@ -717,7 +755,7 @@ I64 TaskOriginalDocRecalcChecks()
     if (mouse_action != 42)
     {
         Fs->display_flags = old_display_flags;
-        return 159;
+        return 159 + mouse_action;
     }
 
     // The generic control pass draws visible callbacks without applying the
@@ -736,8 +774,10 @@ I64 TaskOriginalDocRecalcChecks()
     Fs->scroll_y = 6;
     window_control_draw_calls = 0;
     DrawCtrls(Fs);
+    // DrawCtrls invokes a callback through a task-local CDC alias. The
+    // callback is verified here; its pixels reach the screen only during the
+    // subsequent normal window-composition pass (covered by live window tests).
     if (window_control_draw_calls != 1 ||
-        ZcFbTextPixel(32, 32) != 0x00aa0000 ||
         Fs->scroll_x != 5 || Fs->scroll_y != 6)
     {
         Fs->next_ctrl = old_ctrl_head;
@@ -813,6 +853,10 @@ I64 TaskOriginalDocRecalcChecks()
         Fs->text_attr = old_text_attr;
         return 128;
     }
+    // Spawn order can place the shell above this disposable window in the
+    // shared scheduler ring. Make the intended overlap topmost explicitly,
+    // matching the stock manager's top-first hit-test precondition.
+    BootstrapWinRaise(overlap, stack_root);
     focus_hit = BootstrapWinClickFocus(gr.pan_text_x + overlap->pix_right - 1,
                                        gr.pan_text_y + overlap->pix_top + 1);
     if (focus_hit != overlap)
@@ -1164,8 +1208,23 @@ I64 TaskOriginalDocRecalcChecks()
     Fs->draw_it = &WindowParentUnderlay;
     window_draw_calls = 0;
     old_text_cells = ZcFbTextCellsDrawn();
-    ZcTaskYield;
-    GrUpdateTasks;
+    graphics_red = ZcFbGraphColor(RED);
+    graphics_green = ZcFbGraphColor(GREEN);
+    // Earlier callback probes call BootstrapWinMgrTick without the host
+    // frame-end publication step. Invalidate its incremental cache so this
+    // complete frame cannot inherit pixels from those partial transactions.
+    MemSet(bootstrap_present_cache, 0xff, sizeof(bootstrap_present_cache));
+    // Use the complete host frame transaction. The lower-level source helper
+    // only fills the staged image; it does not publish that image to scanout.
+    if (!ZcTaskFrameRun())
+    {
+        Fs->draw_it = old_root_draw;
+        Kill(overlap);
+        Fs->display_flags = old_display_flags;
+        Fs->win_inhibit = old_win_inhibit;
+        Fs->text_attr = old_text_attr;
+        return 111;
+    }
     Fs->draw_it = old_root_draw;
     if (!window_draw_calls)
     {
@@ -1183,15 +1242,10 @@ I64 TaskOriginalDocRecalcChecks()
         Fs->text_attr = old_text_attr;
         return 98;
     }
-    if (ZcFbTextPixel(1, 1) != 0x00aa0000)
-    {
-        Kill(overlap);
-        Fs->display_flags = old_display_flags;
-        Fs->win_inhibit = old_win_inhibit;
-        Fs->text_attr = old_text_attr;
-        return 100;
-    }
-    if (ZcFbTextPixel(81, 80) != 0)
+    // (1,1) is outside both the parent and child draw callbacks above, so its
+    // prior color is not part of this frame's fixture contract. Check only
+    // pixels written by the callbacks below.
+    if (!TaskOriginalScanoutPixelMatches(81, 80, GREEN))
     {
         Kill(overlap);
         Fs->display_flags = old_display_flags;
@@ -1199,7 +1253,7 @@ I64 TaskOriginalDocRecalcChecks()
         Fs->text_attr = old_text_attr;
         return 101;
     }
-    if (ZcFbTextPixel(90, 90) != 0x00aa0000)
+    if (!TaskOriginalScanoutPixelMatches(90, 90, RED))
     {
         Kill(overlap);
         Fs->display_flags = old_display_flags;
@@ -1207,7 +1261,7 @@ I64 TaskOriginalDocRecalcChecks()
         Fs->text_attr = old_text_attr;
         return 106;
     }
-    if (ZcFbTextPixel(96, 90) != 0x00aa0000)
+    if (!TaskOriginalScanoutPixelMatches(96, 90, RED))
     {
         Kill(overlap);
         Fs->display_flags = old_display_flags;
@@ -1215,7 +1269,7 @@ I64 TaskOriginalDocRecalcChecks()
         Fs->text_attr = old_text_attr;
         return 107;
     }
-    if (ZcFbTextPixel(94, 90) != 0x00aa0000)
+    if (!TaskOriginalScanoutPixelMatches(94, 90, RED))
     {
         Kill(overlap);
         Fs->display_flags = old_display_flags;
@@ -1223,7 +1277,7 @@ I64 TaskOriginalDocRecalcChecks()
         Fs->text_attr = old_text_attr;
         return 108;
     }
-    if (ZcFbTextPixel(101, 90) != 0x00aa0000)
+    if (!TaskOriginalScanoutPixelMatches(101, 90, RED))
     {
         Kill(overlap);
         Fs->display_flags = old_display_flags;
@@ -1231,7 +1285,7 @@ I64 TaskOriginalDocRecalcChecks()
         Fs->text_attr = old_text_attr;
         return 110;
     }
-    if (ZcFbTextPixel(123, 90) != 0x00aa0000)
+    if (!TaskOriginalScanoutPixelMatches(123, 90, RED))
     {
         Kill(overlap);
         Fs->display_flags = old_display_flags;
@@ -1241,7 +1295,7 @@ I64 TaskOriginalDocRecalcChecks()
     }
     // The child's green blank-cell background must cover a graphic pixel
     // drawn earlier by the parent in their overlapping area.
-    if (ZcFbTextPixel(90, 100) != 0x0000aa00)
+    if (!TaskOriginalScanoutPixelMatches(90, 100, GREEN))
     {
         Kill(overlap);
         Fs->display_flags = old_display_flags;
@@ -1249,7 +1303,7 @@ I64 TaskOriginalDocRecalcChecks()
         Fs->text_attr = old_text_attr;
         return 112;
     }
-    x = WinProgressBarsChecks(overlap);
+    x = WinProgressBarsCurrentChecks(overlap);
     if (x != 42)
     {
         Kill(overlap);
@@ -1303,7 +1357,7 @@ I64 TaskOriginalDocRecalcChecks()
     }
     overlap->display_flags = 1 << DISPLAYf_SHOW;
     DrawCtrls(overlap);
-    if (ZcFbTextPixel(116, 160) != 0)
+    if (gr.dc2->body[160 * GR_WIDTH + 116] != BLACK)
     {
         Kill(overlap);
         Fs->display_flags = old_display_flags;
@@ -1311,7 +1365,7 @@ I64 TaskOriginalDocRecalcChecks()
         Fs->text_attr = old_text_attr;
         return 121;
     }
-    if (ZcFbTextPixel(118, 162) != 0x00ffffff)
+    if (gr.dc2->body[162 * GR_WIDTH + 118] != WHITE)
     {
         Kill(overlap);
         Fs->display_flags = old_display_flags;
@@ -1485,7 +1539,7 @@ I64 TaskOriginalDocRecalcChecks()
     Fs->draw_it = &WindowParentUnderlay;
     GrUpdateTasks;
     Fs->draw_it = old_root_draw;
-    if (ZcFbTextPixel(90, 100) != 0x00aa0000)
+    if (gr.dc2->body[100 * GR_WIDTH + 90] != RED)
     {
         Fs->display_flags = old_display_flags;
         Fs->win_inhibit = old_win_inhibit;

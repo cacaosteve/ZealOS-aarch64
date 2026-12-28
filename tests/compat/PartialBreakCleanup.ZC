@@ -71,6 +71,10 @@ I64 PartialCallbackChecks()
     if (!caught || partial_callback_calls != 3) result = 4;
     if (partial_callback_delta) result = 5;
     doc->user_put_s = NULL;
+    if (doc->flags & DOCF_DONT_SWAP_OUT) result = 6;
+    doc->flags |= DOCF_DONT_SWAP_OUT;
+    DocPrintPartial(doc, "$$MA,T=\"Directory\",LM=\"PopUpCd;Dir;\\n\"$$ of /\n");
+    if (!(doc->flags & DOCF_DONT_SWAP_OUT)) result = 7;
     DocDel(doc);
     return result;
 }

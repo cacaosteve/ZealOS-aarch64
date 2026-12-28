@@ -87,10 +87,14 @@ I64 TaskSleepUntilChecks()
         return 1;
     deadline = ZcMonotonicNs() / 1000000 + 12;
     SleepUntil(deadline);
-    if (counts.jiffies < deadline || timer_phase != 2)
-        return 2;
+    I64 resumed_jiffy = counts.jiffies;
+    // A desktop frame can span both deadlines. In that case round-robin
+    // may resume this task before the worker, so join it before checking
+    // its final phase.
     DeathWait(&worker);
-    if (TaskValidate(worker))
+    if (resumed_jiffy < deadline)
+        return 2;
+    if (timer_phase != 2 || TaskValidate(worker))
         return 3;
     return 42;
 }

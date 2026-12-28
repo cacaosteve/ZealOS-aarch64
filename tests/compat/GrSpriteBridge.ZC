@@ -99,6 +99,71 @@ I64 GrDC2SpriteChecks()
     DCDel(plot_dc);
     // Common fixed-size sprite operations can be streamed together. Exercise
     // foreground changes, point and line records, and caller-state restoration.
+    records = CAlloc(89);
+    record_type = SPT_COLOR;
+    MemCopy(records, &record_type, sizeof(U8));
+    actual = 12;
+    MemCopy(records + 1, &actual, sizeof(U8));
+    record_type = SPT_SHIFT;
+    MemCopy(records + 2, &record_type, sizeof(U8));
+    x = 1;
+    y = 0;
+    MemCopy(records + 3, &x, sizeof(I32));
+    MemCopy(records + 7, &y, sizeof(I32));
+    record_type = SPT_PT;
+    MemCopy(records + 11, &record_type, sizeof(U8));
+    x = 2;
+    y = 1;
+    MemCopy(records + 12, &x, sizeof(I32));
+    MemCopy(records + 16, &y, sizeof(I32));
+    record_type = SPT_LINE;
+    MemCopy(records + 20, &record_type, sizeof(U8));
+    x = 1;
+    y = 0;
+    width = 8;
+    height = 1;
+    MemCopy(records + 21, &x, sizeof(I32));
+    MemCopy(records + 25, &y, sizeof(I32));
+    MemCopy(records + 29, &width, sizeof(I32));
+    MemCopy(records + 33, &height, sizeof(I32));
+    record_type = SPT_RECT;
+    MemCopy(records + 37, &record_type, sizeof(U8));
+    x = 3;
+    y = 0;
+    width = 6;
+    height = 2;
+    MemCopy(records + 38, &x, sizeof(I32));
+    MemCopy(records + 42, &y, sizeof(I32));
+    MemCopy(records + 46, &width, sizeof(I32));
+    MemCopy(records + 50, &height, sizeof(I32));
+    record_type = SPT_CIRCLE;
+    MemCopy(records + 54, &record_type, sizeof(U8));
+    // Keep the circle clear of the point, line, and rectangle above so the
+    // bitmap assertions below isolate this record's four cardinal pixels.
+    x = 49;
+    y = 50;
+    width = 1;
+    MemCopy(records + 55, &x, sizeof(I32));
+    MemCopy(records + 59, &y, sizeof(I32));
+    MemCopy(records + 63, &width, sizeof(I32));
+    record_type = SPT_POLYLINE;
+    MemCopy(records + 67, &record_type, sizeof(U8));
+    record_count = 2;
+    MemCopy(records + 68, &record_count, sizeof(I32));
+    x = 20;
+    y = 0;
+    MemCopy(records + 72, &x, sizeof(I32));
+    MemCopy(records + 76, &y, sizeof(I32));
+    x = 24;
+    MemCopy(records + 80, &x, sizeof(I32));
+    MemCopy(records + 84, &y, sizeof(I32));
+    if (SpriteTypeMask(records) !=
+            ((1 << SPT_COLOR) + (1 << SPT_SHIFT) + (1 << SPT_PT) +
+             (1 << SPT_LINE) + (1 << SPT_RECT) + (1 << SPT_CIRCLE) +
+             (1 << SPT_POLYLINE)))
+        return 40;
+    // Also exercise the older aligned-record compatibility entry point.
+    Free(records);
     records = CAlloc(107);
     record_type = SPT_COLOR;
     MemCopy(records, &record_type, sizeof(U8));
@@ -157,11 +222,6 @@ I64 GrDC2SpriteChecks()
     x = 24;
     MemCopy(records + 98, &x, sizeof(I32));
     MemCopy(records + 102, &y, sizeof(I32));
-    if (SpriteTypeMask(records) !=
-            ((1 << SPT_COLOR) + (1 << SPT_SHIFT) + (1 << SPT_PT) +
-             (1 << SPT_LINE) + (1 << SPT_RECT) + (1 << SPT_CIRCLE) +
-             (1 << SPT_POLYLINE)))
-        return 40;
     plot_dc = DCNew(800, 600);
     if (!plot_dc)
         return 41;
@@ -175,13 +235,13 @@ I64 GrDC2SpriteChecks()
     plot_dc->color.c0 = 0;
     if (!ZcFbGraphPlot(450, 350, 0, 0, 0, 799, 599, 0))
         return 49;
-    if (ZcFbTextPixel(450, 350) != 0)
+    if (ZcFbTextPixel(450, 350) != ZcFbGraphColor(0))
         return 50;
     if (!ZcFbGraphPlot(449, 350, 0, 0, 0, 799, 599, 0) ||
             !ZcFbGraphPlot(451, 350, 0, 0, 0, 799, 599, 0))
         return 54;
     // The compatibility framebuffer resolves palette index 12 to this RGB.
-    circle_color = 0x00FF5555;
+    circle_color = ZcFbGraphColor(12);
     // GrPlot writes the temporary CDC's indexed bitmap. It does not present
     // an arbitrary local CDC to the physical framebuffer synchronously.
     plot_dc->color.c0 = 12;
@@ -208,13 +268,20 @@ I64 GrDC2SpriteChecks()
         if (!ZcFbGraphPlot(i, 300, 0, 0, 0, 799, 599, 0))
             return 56;
     plot_dc->color.c0 = 7;
-    Sprite3(plot_dc, 400, 300, 0, records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
     if (plot_dc->color.c0 != 7)
         return 42;
+    // Stock's radius-one fixed-point circle also visits its center.
     if (plot_dc->body[350 * plot_dc->width_internal + 449] != 12 ||
             plot_dc->body[350 * plot_dc->width_internal + 451] != 12 ||
-            plot_dc->body[350 * plot_dc->width_internal + 450] == 12)
+            plot_dc->body[350 * plot_dc->width_internal + 450] != 12)
+    {
+        Print("sprite circle pixels %d %d %d\n",
+              plot_dc->body[350 * plot_dc->width_internal + 449],
+              plot_dc->body[350 * plot_dc->width_internal + 450],
+              plot_dc->body[350 * plot_dc->width_internal + 451]);
         return 43;
+    }
     if (plot_dc->body[301 * plot_dc->width_internal + 403] != 12)
         return 44;
     if (ZcFbTextPixel(423, 300) != circle_color) return 45;
@@ -222,6 +289,26 @@ I64 GrDC2SpriteChecks()
     Free(records);
     // Keep the packed PolyPt smoke in its own variable-length stream so its
     // end-marker/size check is independent of the preceding polyline record.
+    records = CAlloc(17);
+    record_type = SPT_COLOR;
+    MemCopy(records, &record_type, sizeof(U8));
+    actual = 12;
+    MemCopy(records + 1, &actual, sizeof(U8));
+    record_type = SPT_POLYPT;
+    MemCopy(records + 2, &record_type, sizeof(U8));
+    record_count = 2;
+    MemCopy(records + 3, &record_count, sizeof(I32));
+    x = 30;
+    y = 0;
+    MemCopy(records + 7, &x, sizeof(I32));
+    MemCopy(records + 11, &y, sizeof(I32));
+    actual = 0x24; // Packed 3-bit E, E moves from (30,0).
+    MemCopy(records + 15, &actual, sizeof(U8));
+    if (SpriteTypeMask(records) !=
+            ((1 << SPT_COLOR) + (1 << SPT_POLYPT)))
+        return 47;
+    // Raster bridge input uses its aligned representation.
+    Free(records);
     records = CAlloc(20);
     record_type = SPT_COLOR;
     MemCopy(records, &record_type, sizeof(U8));
@@ -237,10 +324,7 @@ I64 GrDC2SpriteChecks()
     MemCopy(records + 14, &y, sizeof(I32));
     actual = 0x24; // Packed 3-bit E, E moves from (30,0).
     MemCopy(records + 18, &actual, sizeof(U8));
-    if (SpriteTypeMask(records) !=
-            ((1 << SPT_COLOR) + (1 << SPT_POLYPT)))
-        return 47;
-    Sprite3(plot_dc, 400, 300, 0, records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
     if (plot_dc->body[300 * plot_dc->width_internal + 430] != 12 ||
             plot_dc->body[300 * plot_dc->width_internal + 431] != 12 ||
             plot_dc->body[300 * plot_dc->width_internal + 432] != 12)
@@ -276,7 +360,7 @@ I64 GrDC2SpriteChecks()
     DCDel(odd_dc);
 
     // Fixed-size flood-fill record followed by the end marker.
-    records = CAlloc(13);
+    records = CAlloc(10);
     record_type = SPT_FLOOD_FILL;
     MemCopy(records, &record_type, sizeof(U8));
     if (SpriteTypeMask(records) != (1 << SPT_FLOOD_FILL))
@@ -293,59 +377,59 @@ I64 GrDC2SpriteChecks()
     Free(records);
 
     // POLYLINE has an I32 point count and an eight-byte point payload.
-    records = CAlloc(17);
+    records = CAlloc(14);
     record_type = SPT_POLYLINE;
     record_count = 1;
     MemCopy(records, &record_type, sizeof(U8));
-    MemCopy(records + 4, &record_count, sizeof(I32));
+    MemCopy(records + 1, &record_count, sizeof(I32));
     if (SpriteTypeMask(records) != (1 << SPT_POLYLINE))
         return 12;
     Free(records);
 
     // POLYPT packs three-bit point codes; one point occupies one payload byte.
-    records = CAlloc(18);
+    records = CAlloc(15);
     record_type = SPT_POLYPT;
     MemCopy(records, &record_type, sizeof(U8));
-    MemCopy(records + 4, &record_count, sizeof(I32));
+    MemCopy(records + 1, &record_count, sizeof(I32));
     if (SpriteTypeMask(records) != (1 << SPT_POLYPT))
         return 13;
     Free(records);
 
     // Spline point payloads are three I32 values per point.
-    records = CAlloc(21);
+    records = CAlloc(18);
     record_type = SPT_BSPLINE2;
     MemCopy(records, &record_type, sizeof(U8));
-    MemCopy(records + 4, &record_count, sizeof(I32));
+    MemCopy(records + 1, &record_count, sizeof(I32));
     if (SpriteTypeMask(records) != (1 << SPT_BSPLINE2))
         return 14;
     Free(records);
 
     // Text records end at their null-terminated string, then resume scanning.
-    records = CAlloc(17);
+    records = CAlloc(14);
     record_type = SPT_TEXT;
     MemCopy(records, &record_type, sizeof(U8));
     text_char = 'x';
-    MemCopy(records + 12, &text_char, sizeof(U8));
+    MemCopy(records + 9, &text_char, sizeof(U8));
     record_type = SPT_COLOR;
-    MemCopy(records + 14, &record_type, sizeof(U8));
+    MemCopy(records + 11, &record_type, sizeof(U8));
     if (SpriteTypeMask(records) != ((1 << SPT_TEXT) + (1 << SPT_COLOR)))
         return 15;
     Free(records);
 
     // Both mesh encodings carry 12-byte vertices and 16-byte triangle records.
-    records = CAlloc(41);
+    records = CAlloc(38);
     record_type = SPT_MESH;
     MemCopy(records, &record_type, sizeof(U8));
-    MemCopy(records + 4, &record_count, sizeof(I32));
-    MemCopy(records + 8, &record_count, sizeof(I32));
+    MemCopy(records + 1, &record_count, sizeof(I32));
+    MemCopy(records + 5, &record_count, sizeof(I32));
     if (SpriteTypeMask(records) != (1 << SPT_MESH))
         return 16;
     Free(records);
-    records = CAlloc(53);
+    records = CAlloc(50);
     record_type = SPT_SHIFTABLE_MESH;
     MemCopy(records, &record_type, sizeof(U8));
-    MemCopy(records + 16, &record_count, sizeof(I32));
-    MemCopy(records + 20, &record_count, sizeof(I32));
+    MemCopy(records + 13, &record_count, sizeof(I32));
+    MemCopy(records + 17, &record_count, sizeof(I32));
     if (SpriteTypeMask(records) != (1 << SPT_SHIFTABLE_MESH))
         return 17;
     Free(records);
@@ -389,7 +473,7 @@ I64 GrSpriteEllipseChecks()
     MemCopy(records + 24, &angle_bits, sizeof(U64));
     if (SpriteTypeMask(records) != (1 << SPT_ELLIPSE))
         return 3;
-    Sprite3(plot_dc, 400, 300, 0, records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
     ellipse_color = 12;
     if (plot_dc->body[320 * plot_dc->width_internal + 436] != ellipse_color ||
             plot_dc->body[320 * plot_dc->width_internal + 444] != ellipse_color ||
@@ -403,7 +487,7 @@ I64 GrSpriteEllipseChecks()
     MemCopy(records + 4, &x, sizeof(I32));
     angle_bits = 0x3FF921FB54442D18;
     MemCopy(records + 24, &angle_bits, sizeof(U64));
-    Sprite3(plot_dc, 400, 300, 0, records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
     if (plot_dc->body[320 * plot_dc->width_internal + 478] != ellipse_color ||
             plot_dc->body[320 * plot_dc->width_internal + 482] != ellipse_color ||
             plot_dc->body[316 * plot_dc->width_internal + 480] != ellipse_color ||
@@ -416,7 +500,7 @@ I64 GrSpriteEllipseChecks()
     MemCopy(records + 4, &x, sizeof(I32));
     angle_bits = 0x3FF0000000000000;
     MemCopy(records + 24, &angle_bits, sizeof(U64));
-    Sprite3(plot_dc, 400, 300, 0, records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
     if (plot_dc->body[317 * plot_dc->width_internal + 502] != ellipse_color ||
             plot_dc->body[323 * plot_dc->width_internal + 498] != ellipse_color ||
             plot_dc->body[320 * plot_dc->width_internal + 504] == ellipse_color)
@@ -429,7 +513,7 @@ I64 GrSpriteEllipseChecks()
 I64 GrSpriteDitherChecks()
 {
     CDC *plot_dc;
-    U8 *records;
+    U8 *records, *packed_records;
     U8 dither_type, point_type, color_type, solid_color;
     U16 dither_colors;
     I32 x, y;
@@ -465,15 +549,28 @@ I64 GrSpriteDitherChecks()
     x = 3;
     MemCopy(records + 34, &x, sizeof(I32));
     MemCopy(records + 38, &y, sizeof(I32));
-    if (SpriteTypeMask(records) !=
+    packed_records = CAlloc(33);
+    if (!packed_records)
+        return 2;
+    MemCopy(packed_records, &dither_type, sizeof(U8));
+    MemCopy(packed_records + 1, &dither_colors, sizeof(U16));
+    MemCopy(packed_records + 3, records + 4, 1);
+    MemCopy(packed_records + 4, records + 8, 8);
+    MemCopy(packed_records + 12, records + 16, 1);
+    MemCopy(packed_records + 13, records + 20, 8);
+    MemCopy(packed_records + 21, records + 28, 2);
+    MemCopy(packed_records + 23, records + 30, 1);
+    MemCopy(packed_records + 24, records + 34, 8);
+    if (SpriteTypeMask(packed_records) !=
             ((1 << SPT_DITHER_COLOR) + (1 << SPT_PT) + (1 << SPT_COLOR)))
         return 3;
+    Free(packed_records);
     old_color = plot_dc->color;
     if (!ZcFbGraphPlot(401, 301, 0, 0, 0, 799, 599, 0) ||
             !ZcFbGraphPlot(402, 301, 0, 0, 0, 799, 599, 0) ||
             !ZcFbGraphPlot(403, 301, 0, 0, 0, 799, 599, 0))
         return 5;
-    Sprite3(plot_dc, 400, 300, 0, records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
     color0 = 5;
     color1 = 9;
     if (plot_dc->body[301 * plot_dc->width_internal + 401] != color0 ||
@@ -515,8 +612,8 @@ I64 GrSpriteArrowChecks()
     MemCopy(records + 16, &y2, sizeof(I32));
     if (SpriteTypeMask(records) != (1 << SPT_ARROW))
         return 3;
-    Sprite3(plot_dc, 400, 300, 0, records);
-    arrow_color = 0x00FFFF55;
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
+    arrow_color = ZcFbGraphColor(14);
     if (ZcFbTextPixel(408, 300) != arrow_color ||
             ZcFbTextPixel(416, 300) != arrow_color ||
             ZcFbTextPixel(414, 298) != arrow_color ||
@@ -571,7 +668,7 @@ I64 GrSpritePolygonChecks()
         for (px = 684; px <= 716; px++)
             GrPlot(plot_dc, px, py);
     plot_dc->color.c0 = 13;
-    Sprite3(plot_dc, 400, 300, 0, records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
     polygon_color = 13;
     // A four-sided regular polygon starts at +X and follows the configured
     // elliptical radii. Check each vertex and one point along an edge.
@@ -594,7 +691,7 @@ I64 GrSpritePolygonChecks()
         for (px = 744; px <= 776; px++)
             GrPlot(plot_dc, px, py);
     plot_dc->color.c0 = 13;
-    Sprite3(plot_dc, 400, 300, 0, records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
     if (plot_dc->body[492 * plot_dc->width_internal + 760] != polygon_color ||
             plot_dc->body[500 * plot_dc->width_internal + 754] != polygon_color ||
             plot_dc->body[500 * plot_dc->width_internal + 760] == polygon_color)
@@ -607,7 +704,7 @@ I64 GrSpritePolygonChecks()
 I64 GrSpriteThickChecks()
 {
     CDC *plot_dc;
-    U8 *records;
+    U8 *records, *packed_records;
     U8 thick_type, line_type;
     I32 thickness, x1, y1, x2, y2;
     I64 line_color;
@@ -634,11 +731,19 @@ I64 GrSpriteThickChecks()
     MemCopy(records + 16, &y1, sizeof(I32));
     MemCopy(records + 20, &x2, sizeof(I32));
     MemCopy(records + 24, &y2, sizeof(I32));
-    if (SpriteTypeMask(records) !=
+    packed_records = CAlloc(23);
+    if (!packed_records)
+        return 2;
+    MemCopy(packed_records, &thick_type, sizeof(U8));
+    MemCopy(packed_records + 1, &thickness, sizeof(I32));
+    MemCopy(packed_records + 5, &line_type, sizeof(U8));
+    MemCopy(packed_records + 6, records + 12, 16);
+    if (SpriteTypeMask(packed_records) !=
             ((1 << SPT_THICK) + (1 << SPT_LINE)))
         return 3;
-    Sprite3(plot_dc, 400, 300, 0, records);
-    line_color = 0x00FFFF55;
+    Free(packed_records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
+    line_color = ZcFbGraphColor(14);
     if (ZcFbTextPixel(403, 300) != line_color ||
             ZcFbTextPixel(403, 301) != line_color ||
             ZcFbTextPixel(403, 302) != line_color ||
@@ -684,7 +789,7 @@ I64 GrSpriteRotatedRectChecks()
     MemCopy(records + 24, &angle_bits, sizeof(U64));
     if (SpriteTypeMask(records) != (1 << SPT_ROTATED_RECT))
         return 3;
-    Sprite3(plot_dc, 400, 300, 0, records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
     rect_color = 12;
     if (plot_dc->color.c0 != 12 ||
             plot_dc->body[330 * plot_dc->width_internal + 420] != rect_color ||
@@ -703,7 +808,7 @@ I64 GrSpriteRotatedRectChecks()
     MemCopy(records + 16, &y2, sizeof(I32));
     angle_bits = 0x3FF921FB54442D18; // +pi/2
     MemCopy(records + 24, &angle_bits, sizeof(U64));
-    Sprite3(plot_dc, 400, 300, 0, records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
     if (plot_dc->body[357 * plot_dc->width_internal + 460] != rect_color ||
             plot_dc->body[359 * plot_dc->width_internal + 462] != rect_color ||
             plot_dc->body[361 * plot_dc->width_internal + 463] == rect_color)
@@ -719,7 +824,7 @@ I64 GrSpriteRotatedRectChecks()
     MemCopy(records + 16, &y2, sizeof(I32));
     angle_bits = 0xBFF921FB54442D18; // -pi/2
     MemCopy(records + 24, &angle_bits, sizeof(U64));
-    Sprite3(plot_dc, 400, 300, 0, records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
     if (plot_dc->body[360 * plot_dc->width_internal + 477] != rect_color ||
             plot_dc->body[364 * plot_dc->width_internal + 479] != rect_color)
         return 6;
@@ -734,7 +839,7 @@ I64 GrSpriteRotatedRectChecks()
     MemCopy(records + 16, &y2, sizeof(I32));
     angle_bits = 0x400921FB54442D18; // +pi
     MemCopy(records + 24, &angle_bits, sizeof(U64));
-    Sprite3(plot_dc, 400, 300, 0, records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
     if (plot_dc->body[357 * plot_dc->width_internal + 495] != rect_color ||
             plot_dc->body[359 * plot_dc->width_internal + 499] != rect_color)
         return 7;
@@ -754,7 +859,7 @@ I64 GrSpriteRotatedRectChecks()
     if (!ZcFbGraphRect(435, 340, 20, 20, ZcFbGraphColor(0),
             0, 0, 799, 599, 0))
         return 9;
-    Sprite3(plot_dc, 400, 300, 0, records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
     rotated_pixels = 0;
     for (scan_y = 344; scan_y <= 354; scan_y++)
         for (scan_x = 436; scan_x <= 450; scan_x++)
@@ -813,7 +918,7 @@ I64 GrSpriteBitmapChecks()
         for (px = 410; px <= 417; px++)
             if (!ZcFbGraphPlot(px, py, 0, 0, 0, 799, 599, 0))
                 return 5;
-    Sprite3(plot_dc, 400, 300, 0, records);
+    Sprite3Aligned(plot_dc, 400, 300, 0, records);
     expected12 = 12;
     expected4 = 4;
     expected7 = 7;

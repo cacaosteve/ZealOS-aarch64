@@ -1,0 +1,46 @@
+// A packed thick record may select a pen wider than 64.
+I64 StockThickRecordChecks()
+{
+    CDC *dc=DCNew(160,160); U8 *s=CAlloc(24); I32 v; I64 i,count=0,sum=0,hash=0;
+    if (!dc || !s) return 1;
+    MemSet(dc->body,0,dc->width_internal*dc->height);
+    dc->color=7; s[0]=SPT_THICK; v=100; MemCopy(s+1,&v,4);
+    s[5]=SPT_CIRCLE; v=64; MemCopy(s+6,&v,4); MemCopy(s+10,&v,4);
+    v=10; MemCopy(s+14,&v,4); Sprite3(dc,0,0,0,s);
+    for(i=0;i<160*160;i++) { if(dc->body[i]) {count++;sum+=(i+1)*dc->body[i];} hash=(hash*257+dc->body[i])%2147483647; }
+    Print("THICK RECORD %d %d %d\n",count,sum,hash);
+    Free(s); DCDel(dc);
+    if(count!=11900 || sum!=853551307 || hash!=860240067) return 2;
+    return 42;
+}
+
+I64 StockThickRecordScaleChecks()
+{
+    CDC *dc=DCNew(160,160); U8 *s=CAlloc(24); I32 v; I64 i,count=0,sum=0,hash=0;
+    if (!dc || !s) return 1;
+    MemSet(dc->body,0,dc->width_internal*dc->height);
+    dc->color=7; dc->flags|=DCF_TRANSFORMATION; dc->r_norm=0x200000000;
+    s[0]=SPT_THICK; v=50; MemCopy(s+1,&v,4);
+    s[5]=SPT_CIRCLE; v=64; MemCopy(s+6,&v,4); MemCopy(s+10,&v,4);
+    v=10; MemCopy(s+14,&v,4); Sprite3(dc,0,0,0,s);
+    for(i=0;i<160*160;i++) { if(dc->body[i]) {count++;sum+=(i+1)*dc->body[i];} hash=(hash*257+dc->body[i])%2147483647; }
+    Free(s); DCDel(dc);
+    if(count!=11900 || sum!=853551307 || hash!=860240067) return 2;
+    return 42;
+}
+// Nonpositive stock thicknesses do not terminate a valid sprite stream.
+I64 StockNonpositiveThickRecordChecks()
+{
+    CDC *dc; U8 *s; I32 v; I64 c,result=42;
+    for (c=0;c<2;c++)
+    {
+        dc=DCNew(32,32); s=CAlloc(16); if (!dc || !s) return 1;
+        MemSet(dc->body,0,dc->width_internal*dc->height); dc->color=7;
+        s[0]=SPT_THICK; v=-c; MemCopy(s+1,&v,4); s[5]=SPT_PT;
+        v=3; MemCopy(s+6,&v,4); v=5; MemCopy(s+10,&v,4);
+        Sprite3(dc,0,0,0,s);
+        if (dc->body[5*dc->width_internal+3]!=7) result=2+c;
+        Free(s); DCDel(dc); if(result!=42) return result;
+    }
+    return result;
+}

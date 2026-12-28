@@ -40,7 +40,7 @@ CHashTable *HashTableNew(int64_t sz, void *task) {
 }
 
 CHash *HashFind(char *str, CHashTable *table, int64_t type, int64_t inst) {
-  if (!table)
+  if (!str || !table)
     return NULL;
 #ifdef __aarch64__
   /* The ARM64 guest-task bridge can receive a ZealOS task-table mirror whose
@@ -53,7 +53,9 @@ CHash *HashFind(char *str, CHashTable *table, int64_t type, int64_t inst) {
   int64_t b = HashStr(str) & table->mask;
   CHash *h;
   for (h = table->body[b]; h; h = h->next) {
-    if (!strcmp(str, h->str))
+    /* Anonymous/compiler-internal records can share a bucket with named
+     * symbols. They are not a name match and must not reach strcmp. */
+    if (h->str && !strcmp(str, h->str))
       if (h->type & type)
         if (--inst == 0)
           return h;
@@ -65,10 +67,12 @@ CHash *HashFind(char *str, CHashTable *table, int64_t type, int64_t inst) {
 // Doesn't check ->next
 CHash *HashSingleTableFind(char *str, CHashTable *table, int64_t type,
                            int64_t inst) {
+  if (!str || !table)
+    return NULL;
   int64_t b = HashStr(str) & table->mask;
   CHash *h;
   for (h = table->body[b]; h; h = h->next) {
-    if (!strcmp(str, h->str))
+    if (h->str && !strcmp(str, h->str))
       if (h->type & type)
         if (--inst == 0)
           return h;

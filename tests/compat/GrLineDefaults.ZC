@@ -1,0 +1,7 @@
+// Test the public optional arguments after TaskBridge's definition is loaded.
+I64 GrLineDefaultsChecks()
+{
+    if (GrLine(NULL, 1, 1, 2, 2))
+        return 1;
+    return 42;
+}

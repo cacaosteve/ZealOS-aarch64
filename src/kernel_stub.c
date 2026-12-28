@@ -1,3 +1,4 @@
+#include "zc/config.h"
 #ifndef ZEAL_PI_DIAG
 #include "zc/runtime.h"
 #endif
@@ -37,6 +38,10 @@
 #include "virtio_tablet.h"
 #include "virtio_blk.h"
 #include "block_device.h"
+#if defined(ZEAL_FORCE_PI4) && !defined(ZEAL_PI_DIAG)
+#include "pi_redsea_growth_journal.h"
+#include "redsea_growth_transaction.h"
+#endif
 #include "install_layout.h"
 #ifndef ZEAL_FORCE_PI4
 #include "upgrade_preflight.h"
@@ -55,6 +60,7 @@
 #include "redsea_growth_utm_coordination.h"
 #include "redsea_growth_transaction.h"
 #endif
+#endif
 /* Large aggregate initializers in the diagnostic journal code can cause
  * clang to emit a freestanding memset call. */
 void *memset(void *dst, int value, size_t length) {
@@ -62,7 +68,6 @@ void *memset(void *dst, int value, size_t length) {
     for (size_t i = 0; i < length; i++) p[i] = (uint8_t)value;
     return dst;
 }
-#endif
 #include "virtio_net.h"
 #include "virtio_snd.h"
 #include "pi4_audio.h"
@@ -82,6 +87,10 @@ static int zc_write_source(const char *path, const char *src, size_t len);
 #endif
 #ifndef ZEAL_PI_DIAG
 static int zc_enable_virtio_redsea_writes(void);
+#if defined(ZEAL_FORCE_PI4) && !defined(ZEAL_PI_DIAG)
+static int pi_rsg_guest_grow(uint64_t base, uint64_t sectors, uint64_t maps,
+                             uint64_t *directory);
+#endif
 #ifndef ZEAL_FORCE_PI4
 static int rsg_guest_grow(uint64_t base, uint64_t sectors, uint64_t maps, uint64_t *directory);
 static int rsg_guest_recover(void);
@@ -849,10 +858,11 @@ static struct pi4_pcie_readback g_pi4_pcie_readback;
 #define PI4_XHCI_CAPS_INVALID 8u
 #endif
 static uint64_t g_hhdm;
-#if defined(ZEAL_FORCE_PI4) && !defined(ZEAL_PI_DIAG)
 static const struct zeal_handoff *g_kernel_handoff;
-#endif
 static uint64_t g_timer_ticks;
+/* The opt-in MP probe never joins APs to the ZealOS scheduler. Each released
+ * AP records one atomic arrival and remains in WFI on Limine's AP stack. */
+__attribute__((aligned(64))) static volatile uint32_t g_mp_probe_online;
 static const uint8_t *g_install_image;
 static uint64_t g_install_image_size;
 #ifndef ZEAL_FORCE_PI4
@@ -864,6 +874,76 @@ static const uint8_t *g_upgrade_new_tar;
 static uint64_t g_upgrade_new_tar_size;
 #endif
 __attribute__((aligned(64))) static uint8_t g_install_io[65536];
+
+_Static_assert(sizeof(struct zeal_mp_info) == 40, "Limine AArch64 MP-info ABI");
+_Static_assert(offsetof(struct zeal_mp_info, goto_address) == 24,
+               "Limine AArch64 goto-address offset");
+_Static_assert(sizeof(struct zeal_mp_response) == 40,
+               "Limine AArch64 MP-response ABI");
+
+static __attribute__((noreturn)) void mp_probe_ap_entry(struct zeal_mp_info *info) {
+    (void)info;
+    __atomic_fetch_add(&g_mp_probe_online, 1u, __ATOMIC_RELEASE);
+    for (;;) {
+        __asm__ volatile("wfi" ::: "memory");
+    }
+}
+
+/* Start only for the explicit zeal.mp_probe=1 diagnostic. No AP touches GIC,
+ * shared scheduler state, or guest runtime data; timeout leaves normal boot
+ * usable and APs parked if they did not arrive. */
+static int mp_probe_start(const struct zeal_handoff *h,
+                          uint32_t *expected_out, uint32_t *online_out) {
+    const struct zeal_mp_response *response;
+    const uint64_t *cpu_ptrs;
+    uint32_t expected = 0;
+    uint32_t bsp_seen = 0;
+    uint64_t freq, start, now;
+
+    if (expected_out) *expected_out = 0;
+    if (online_out) *online_out = 0;
+    if (!h || h->revision < 12 ||
+        h->size < offsetof(struct zeal_handoff, mp_response_virt) +
+                      sizeof(h->mp_response_virt) || !h->mp_response_virt)
+        return -1;
+    response = (const struct zeal_mp_response *)(uintptr_t)h->mp_response_virt;
+    if (!response->cpu_count || response->cpu_count > 64 || !response->cpus)
+        return -2;
+    cpu_ptrs = (const uint64_t *)(uintptr_t)response->cpus;
+
+    /* Validate the complete array before releasing any AP. */
+    for (uint64_t i = 0; i < response->cpu_count; i++) {
+        const struct zeal_mp_info *cpu =
+            (const struct zeal_mp_info *)(uintptr_t)cpu_ptrs[i];
+        if (!cpu) return -3;
+        if (cpu->mpidr == response->bsp_mpidr) bsp_seen++;
+        else expected++;
+    }
+    if (bsp_seen != 1) return -4;
+
+    g_mp_probe_online = 0;
+    if (expected_out) *expected_out = expected;
+    for (uint64_t i = 0; i < response->cpu_count; i++) {
+        struct zeal_mp_info *cpu =
+            (struct zeal_mp_info *)(uintptr_t)cpu_ptrs[i];
+        if (cpu->mpidr == response->bsp_mpidr) continue;
+        __atomic_store_n(&cpu->goto_address,
+                         (uint64_t)(uintptr_t)mp_probe_ap_entry,
+                         __ATOMIC_RELEASE);
+    }
+
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(start));
+    if (!freq || freq > UINT64_MAX / 2u) freq = 100000000u;
+    while (__atomic_load_n(&g_mp_probe_online, __ATOMIC_ACQUIRE) < expected) {
+        __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
+        if (now - start >= freq * 2u) break;
+        __asm__ volatile("yield");
+    }
+    uint32_t online = __atomic_load_n(&g_mp_probe_online, __ATOMIC_ACQUIRE);
+    if (online_out) *online_out = online;
+    return online == expected ? 0 : -5;
+}
 
 uint64_t g_hc_mem[HC_IR_MEM_WORDS];
 uint64_t g_hc_fp;
@@ -913,8 +993,8 @@ static uint8_t g_fb_text_valid[ZEAL_TEXT_MAX_COLS * ZEAL_TEXT_MAX_ROWS];
 /* Retained character output for the small cooperative guest-task bridge.
  * Cells are task-local so a z-order redraw can restore them after clearing
  * the shared text plane. */
-#define FB_TASK_TEXT_SLOTS 8
-#define FB_SHELL_TEXT_SLOT 7
+#define FB_TASK_TEXT_SLOTS (ZC_GUEST_TASKS + 1)
+#define FB_SHELL_TEXT_SLOT ZC_GUEST_TASKS
 #define FB_TASK_TEXT_CELLS (ZEAL_TEXT_MAX_COLS * ZEAL_TEXT_MAX_ROWS)
 static uint32_t g_fb_task_text[FB_TASK_TEXT_SLOTS][FB_TASK_TEXT_CELLS];
 static uint8_t g_fb_task_text_valid[FB_TASK_TEXT_SLOTS][FB_TASK_TEXT_CELLS];
@@ -1816,7 +1896,9 @@ static void pi_diag_fb_u32_hex(uint32_t value) {
 }
 
 static int pi4_pcie_read_config32(const struct zeal_handoff *h,
-                                  uint32_t link_status, unsigned offset,
+                                  uint32_t link_status, unsigned bus,
+                                  unsigned device, unsigned function,
+                                  unsigned offset,
                                   uint32_t *value) {
     struct pi4_pcie_cfg_read plan;
     uint64_t hhdm, index_phys, data_phys;
@@ -1824,7 +1906,7 @@ static int pi4_pcie_read_config32(const struct zeal_handoff *h,
     volatile uint32_t *data_reg;
     uint32_t result = 0xffffffffu;
 
-    if (!value || pi4_pcie_cfg_read_plan(h, link_status, 1, 0, 0,
+    if (!value || pi4_pcie_cfg_read_plan(h, link_status, bus, device, function,
                                          offset, &plan) != 0)
         return -1;
     hhdm = h->hhdm_offset;
@@ -1887,9 +1969,9 @@ static void pi4_pcie_probe_first_function(const struct zeal_handoff *h,
     }
 
     /* Read only bus 1/device 0/function 0; never write endpoint config. */
-    if (pi4_pcie_read_config32(h, link_status, 0x00, &id) != 0 ||
-        pi4_pcie_read_config32(h, link_status, 0x08, &class_rev) != 0 ||
-        pi4_pcie_read_config32(h, link_status, 0x0c, &header) != 0) {
+    if (pi4_pcie_read_config32(h, link_status, 1, 0, 0, 0x00, &id) != 0 ||
+        pi4_pcie_read_config32(h, link_status, 1, 0, 0, 0x08, &class_rev) != 0 ||
+        pi4_pcie_read_config32(h, link_status, 1, 0, 0, 0x0c, &header) != 0) {
         g_pi4_cfg_state = PI4_CFG_MMIO_FAIL;
         uart_puts(log_uart, "PCIe cfg read aborted ESR=");
         uart_put_u64_hex(log_uart, g_probe_esr);
@@ -1915,7 +1997,7 @@ static void pi4_pcie_probe_first_function(const struct zeal_handoff *h,
         bar_count = 6;
     else if (header_type == 1)
         bar_count = 2;
-    if (pi4_pcie_read_config32(h, link_status, 0x04, &command) != 0) {
+    if (pi4_pcie_read_config32(h, link_status, 1, 0, 0, 0x04, &command) != 0) {
         g_pi4_cfg_state = PI4_CFG_MMIO_FAIL;
         uart_puts(log_uart, "PCIe command/status read aborted ESR=");
         uart_put_u64_hex(log_uart, g_probe_esr);
@@ -1926,7 +2008,7 @@ static void pi4_pcie_probe_first_function(const struct zeal_handoff *h,
         return;
     }
     for (unsigned i = 0; i < bar_count; i++) {
-        if (pi4_pcie_read_config32(h, link_status, 0x10 + i * 4,
+        if (pi4_pcie_read_config32(h, link_status, 1, 0, 0, 0x10 + i * 4,
                                    &g_pi4_cfg_bars[i]) != 0) {
             g_pi4_cfg_state = PI4_CFG_MMIO_FAIL;
             uart_puts(log_uart, "PCIe BAR read aborted ESR=");
@@ -2713,7 +2795,13 @@ static void pi4_sdhci_card_open(void) {
         return;
     }
     if (!pi4_sdhci_bind_data()) {
-        con_puts("psdopen: no unique, valid ZealOS data partition; disk backend unchanged\n");
+        g_zbd.ready = 0;
+        con_puts("psdopen: no unique, valid ZealOS data partition; disk backend unavailable\n");
+        return;
+    }
+    if (!pi_rsg_recover(&g_zbd)) {
+        g_zbd.ready = 0;
+        con_puts("psdopen: RedSea growth journal recovery failed; disk writes disabled\n");
         return;
     }
     pi4_sdhci_enable_writers();
@@ -2976,7 +3064,7 @@ static void pi4_xhci_probe_capabilities(const struct zeal_handoff *h,
         }
     }
 
-    if (pi4_pcie_read_config32(h, link_status, 0x04, &verify) != 0 ||
+    if (pi4_pcie_read_config32(h, link_status, 1, 0, 0, 0x04, &verify) != 0 ||
         (uint16_t)verify != enabled ||
         ((uint16_t)verify & PI4_PCI_COMMAND_MASTER)) {
         g_pi4_xhci_state = PI4_XHCI_CFG_FAIL;
@@ -3004,7 +3092,7 @@ static void pi4_xhci_probe_capabilities(const struct zeal_handoff *h,
 restore:
     if (changed) {
         if (pi4_pcie_write_config32(h, link_status, 0x04, original) != 0 ||
-            pi4_pcie_read_config32(h, link_status, 0x04, &verify) != 0 ||
+            pi4_pcie_read_config32(h, link_status, 1, 0, 0, 0x04, &verify) != 0 ||
             (uint16_t)verify != original) {
             g_pi4_xhci_state = PI4_XHCI_RESTORE_FAIL;
             probe_esr = g_probe_esr;
@@ -4847,7 +4935,7 @@ static void pi4_usb_live_stop(void) {
             &g_pi4_xhci_dma_status);
     int bme_off = pi4_pcie_write_config32(h, g_pi4_link_status, 0x04,
         g_pi4_usb_live.original_pci) == 0 &&
-        pi4_pcie_read_config32(h, g_pi4_link_status, 0x04, &verify) == 0 &&
+        pi4_pcie_read_config32(h, g_pi4_link_status, 1, 0, 0, 0x04, &verify) == 0 &&
         (uint16_t)verify == g_pi4_usb_live.original_pci &&
         !(verify & PI4_PCI_COMMAND_MASTER);
     g_pi4_usb_live.active = 0;
@@ -5694,7 +5782,7 @@ static void pi4_xhci_dma_noop_probe(const struct zeal_handoff *h) {
     op = bar + cap_length;
     rt = bar + rt_offset;
     db = bar + db_offset;
-    if (pi4_pcie_read_config32(h, g_pi4_link_status, 0x04,
+    if (pi4_pcie_read_config32(h, g_pi4_link_status, 1, 0, 0, 0x04,
                                &current_command) != 0) {
         g_pi4_xhci_dma_state = PI4_XHCI_DMA_PCI_ENABLE_FAIL;
         return;
@@ -5709,7 +5797,7 @@ static void pi4_xhci_dma_noop_probe(const struct zeal_handoff *h) {
         pci_mse_may_be_set = 1;
         if (pi4_pcie_write_config32(h, g_pi4_link_status, 0x04,
                                     mmio_pci) != 0 ||
-            pi4_pcie_read_config32(h, g_pi4_link_status, 0x04,
+            pi4_pcie_read_config32(h, g_pi4_link_status, 1, 0, 0, 0x04,
                                    &verify) != 0 ||
             (uint16_t)verify != mmio_pci ||
             ((uint16_t)verify & PI4_PCI_COMMAND_MASTER)) {
@@ -5948,7 +6036,7 @@ static void pi4_xhci_dma_noop_probe(const struct zeal_handoff *h) {
     bme_may_be_set = 1;
     if (pi4_pcie_write_config32(h, g_pi4_link_status, 0x04,
                                 enabled_pci) != 0 ||
-        pi4_pcie_read_config32(h, g_pi4_link_status, 0x04, &verify) != 0 ||
+        pi4_pcie_read_config32(h, g_pi4_link_status, 1, 0, 0, 0x04, &verify) != 0 ||
         (uint16_t)verify != enabled_pci ||
         !((uint16_t)verify & PI4_PCI_COMMAND_MASTER)) {
         g_pi4_xhci_dma_state = PI4_XHCI_DMA_PCI_ENABLE_FAIL;
@@ -8586,7 +8674,7 @@ cleanup:
         }
         if (pi4_pcie_write_config32(h, g_pi4_link_status, 0x04,
                                     original_pci) != 0 ||
-            pi4_pcie_read_config32(h, g_pi4_link_status, 0x04, &verify) != 0 ||
+            pi4_pcie_read_config32(h, g_pi4_link_status, 1, 0, 0, 0x04, &verify) != 0 ||
             (uint16_t)verify != original_pci ||
             ((uint16_t)verify & PI4_PCI_COMMAND_MASTER)) {
             cleanup_ok = 0;
@@ -8629,7 +8717,7 @@ preflight_restore:
     if (pci_mse_may_be_set &&
         (pi4_pcie_write_config32(h, g_pi4_link_status, 0x04,
                                  original_pci) != 0 ||
-         pi4_pcie_read_config32(h, g_pi4_link_status, 0x04, &verify) != 0 ||
+         pi4_pcie_read_config32(h, g_pi4_link_status, 1, 0, 0, 0x04, &verify) != 0 ||
          (uint16_t)verify != original_pci ||
          ((uint16_t)verify & PI4_PCI_COMMAND_MASTER))) {
         g_pi4_xhci_dma_state = PI4_XHCI_DMA_PCI_RESTORE_FAIL;
@@ -10810,10 +10898,25 @@ void exc_handle_sync(uint64_t *frame) {
             uart_put_hex_raw(g_uart, frame[1]);
             uart_puts(g_uart, " X3=");
             uart_put_hex_raw(g_uart, frame[3]);
+            /* x18 is a legal AArch64 base register for generated ZealC code.
+             * Recording it makes a FAR=0 data abort at an indirect load
+             * actionable without needing a live guest debugger. */
+            uart_puts(g_uart, " X18=");
+            uart_put_hex_raw(g_uart, frame[18]);
+            uart_puts(g_uart, " X28=");
+            uart_put_hex_raw(g_uart, frame[28]);
         }
 #ifndef ZEAL_PI_DIAG
         if (frame) {
             uintptr_t offset = 0;
+            uint64_t source_line = 0;
+            const char *source = zc_debug_active_source(&source_line);
+            if (source) {
+                uart_puts(g_uart, " SOURCE=");
+                uart_puts(g_uart, source);
+                uart_puts(g_uart, ":");
+                uart_put_u64_hex(g_uart, source_line);
+            }
             const char *name = zc_debug_function_for_pc((uintptr_t)elr,
                                                          &offset);
             if (name) {
@@ -14349,7 +14452,12 @@ static int64_t zc_write_redsea(const char *path, const char *src, size_t len,
         return -1;
     int slot_status = rs_stock_dir_slot(base, sectors, parent, leaf, &slot, &found,
                                          &old_first, &old_length, &old_attr);
-#ifndef ZEAL_FORCE_PI4
+#if defined(ZEAL_FORCE_PI4) && !defined(ZEAL_PI_DIAG)
+    if (slot_status == -1 && g_zbd.growth_journal_sectors &&
+        pi_rsg_guest_grow(base, sectors, bitmap_sectors, &parent))
+        slot_status = rs_stock_dir_slot(base, sectors, parent, leaf, &slot, &found,
+                                        &old_first, &old_length, &old_attr);
+#elif !defined(ZEAL_FORCE_PI4)
     if (slot_status == -1 && rsg_guest_grow(base, sectors, bitmap_sectors, &parent))
         slot_status = rs_stock_dir_slot(base, sectors, parent, leaf, &slot, &found,
                                         &old_first, &old_length, &old_attr);
@@ -15848,6 +15956,87 @@ failed:
     con_puts("zinstall: image write/read-back/flush failed; target incomplete\n");
     return -1;
 }
+
+#if defined(ZEAL_FORCE_PI4) && !defined(ZEAL_PI_DIAG)
+/* Locate the one stock parent entry that owns a nested directory. Addresses
+ * in the Pi RedSea volume are partition-relative until journal I/O begins. */
+static int pi_rsg_parent_slot(uint64_t base, uint64_t sectors,
+                              uint64_t directory, uint64_t *entry_sector,
+                              unsigned *entry_offset) {
+    uint8_t block[512], head[512];
+    if (!rs_stock_volume_read(base, sectors, directory, head, 1)) return 0;
+    uint64_t parent = rs_stock_u64(head + 104), root = rs_stock_u64(head + 40);
+    if (root != directory || parent == directory ||
+        !rs_stock_volume_read(base, sectors, parent, head, 1) ||
+        rs_stock_u64(head + 40) != parent) return 0;
+    uint64_t length = rs_stock_u64(head + 48);
+    unsigned matches = 0;
+    if (!length || (length & 511) || parent < base || parent - base >= sectors ||
+        length / 512 > sectors - (parent - base)) return 0;
+    for (uint64_t n = 0; n < length / 512; n++) {
+        if (!rs_stock_volume_read(base, sectors, parent + n, block, 1)) return 0;
+        for (unsigned k = 0; k < 8; k++) {
+            uint8_t *entry = block + 64 * k;
+            uint16_t attr = (uint16_t)entry[0] | ((uint16_t)entry[1] << 8);
+            if (!entry[2]) goto done;
+            if ((attr & 0x100u) || !(attr & 0x10u) || (n == 0 && k < 2))
+                continue;
+            if (rs_stock_u64(entry + 40) == directory) {
+                matches++;
+                *entry_sector = parent + n;
+                *entry_offset = 64 * k;
+            }
+        }
+    }
+done:
+    return matches == 1;
+}
+
+static int pi_rsg_guest_grow(uint64_t base, uint64_t sectors, uint64_t maps,
+                             uint64_t *directory) {
+    static struct rsg_ownership owner;
+    struct zu_journal journal;
+    uint8_t head[512], boot[512];
+    uint64_t bias = g_zbd.lba_offset, physical_base, fresh, entry_sector;
+    unsigned entry_offset = 0;
+    if (!directory || !zbd_ready() || !g_zbd.growth_journal_sectors ||
+        !g_zbd.flush_supported || base > UINT64_MAX - bias ||
+        pi_rsg_journal_open(&g_zbd, &journal) != 1)
+        return 0;
+    physical_base = base + bias;
+    if (journal.allowed_first != physical_base ||
+        journal.allowed_end - journal.allowed_first != sectors ||
+        !rs_stock_volume_read(base, sectors, *directory, head, 1) ||
+        !rs_stock_volume_read(base, sectors, base, boot, 1)) return 0;
+    uint64_t length = rs_stock_u64(head + 48), old = *directory;
+    if (!length || (length & 511) || length > UINT64_MAX / 2 ||
+        !rs_stock_find_extent(base, sectors, maps, 2 * (length / 512), &fresh))
+        return 0;
+    if (rs_stock_u64(boot + 24) == old) entry_sector = base;
+    else if (!pi_rsg_parent_slot(base, sectors, old, &entry_sector, &entry_offset))
+        return 0;
+    if (!rsg_ownership_check(&journal, physical_base, sectors, maps, bias, &owner))
+        return 0;
+
+    int started = zu_journal_begin(&journal);
+    int grown = started && rsg_grow(&journal, physical_base, sectors, maps, bias,
+                                    old + bias, fresh + bias,
+                                    entry_sector + bias, entry_offset, &owner);
+    int committed = grown && zu_journal_commit(&journal);
+    if (!zu_journal_recover(&journal)) {
+        zc_set_file_writer(NULL);
+        zc_set_file_deleter(NULL);
+        zc_set_source_writer(NULL);
+        g_zbd.ready = 0;
+        con_puts("Pi RedSea: directory recovery failed; disk writes disabled\n");
+        return 0;
+    }
+    if (!committed) return 0;
+    *directory = fresh;
+    con_puts("Pi RedSea: directory grew safely\n");
+    return 1;
+}
+#endif
 
 #ifndef ZEAL_FORCE_PI4
 static int zupgrade_read_target(void *context, uint64_t sector, uint8_t out[512]) {
@@ -18756,7 +18945,7 @@ int64_t zc_gui_shell_exec(int64_t *a) {
             "Pi USB diagnostics: usbstatus | usbread (media remains read-only).\n"
             "Pi audio: paudio hdmi | paudio analog | paudio | phdmi.\n"
             "Pi USB installer: zinstall, then zinstall ERASE SD.\n"
-            "Pi SD: psdread (scan only) | psdopen (bind unique ZealOS data partition; enables bounded writes there).\n"
+            "Pi SD: validated data partition opens at startup; psdread scans | psdopen retries binding.\n"
 #endif
             "OS menu: hold the pointer button, drag, then release on an item.\n"
             "Lattice controls: Esc exit | Enter restart | Space step | c colors | L-click place | R-drag aim\n"
@@ -21500,6 +21689,57 @@ static int pi4_desktop_prepare(void) {
 }
 #endif
 
+/* Read-only PCI configuration interface for the stock Kernel/PCI and
+ * System/DevInfo code. UTM exposes bus zero as ECAM. Pi 4 exposes its
+ * downstream bus through the guarded BCM2711 indirect configuration window;
+ * bus zero is the host bridge and is intentionally not probed. */
+uint16_t zc_pci_bus_count(void) {
+    const struct zeal_handoff *h = g_kernel_handoff;
+    if (!h)
+        return 0;
+    if (h->flags & ZEAL_FLAG_PLAT_PI4) {
+#if defined(ZEAL_FORCE_PI4) || defined(ZEAL_PI_DIAG)
+        if (h->revision >= 5 &&
+            h->size >= offsetof(struct zeal_handoff, pi4_pcie) +
+                       sizeof(h->pi4_pcie) &&
+            (h->pi4_pcie.flags & (PI4_PCIE_FDT_PRESENT |
+                                  PI4_PCIE_FDT_ENABLED |
+                                  PI4_PCIE_FDT_REG)) ==
+                                 (PI4_PCIE_FDT_PRESENT |
+                                  PI4_PCIE_FDT_ENABLED |
+                                  PI4_PCIE_FDT_REG))
+            return 2; /* bus 0 root, bus 1 downstream endpoint */
+#endif
+        return 0;
+    }
+    return 1; /* QEMU virt's mapped ECAM window covers bus zero. */
+}
+
+uint32_t zc_pci_config_read32(uint32_t bus, uint32_t device,
+                              uint32_t function, uint32_t offset) {
+    const struct zeal_handoff *h = g_kernel_handoff;
+    uint32_t value = 0xffffffffu;
+    if (!h || device > 31 || function > 7 || offset > 0xfffu)
+        return value;
+    if (h->flags & ZEAL_FLAG_PLAT_PI4) {
+#if defined(ZEAL_FORCE_PI4) || defined(ZEAL_PI_DIAG)
+        if (bus != 0 &&
+            pi4_pcie_read_config32(h, g_pi4_link_status, bus, device,
+                                   function, offset & ~3u, &value) == 0)
+            return value;
+#endif
+        return 0xffffffffu;
+    }
+    if (bus != 0 || mmio_map_pci_ecam(h->hhdm_offset) != 0)
+        return value;
+    uint64_t phys = PCI_ECAM_PHYS + ((uint64_t)device << 15) +
+                    ((uint64_t)function << 12) + (offset & ~3u);
+    if (phys >= (1ull << 48) || h->hhdm_offset > UINT64_MAX - phys)
+        return value;
+    value = *(volatile uint32_t *)(uintptr_t)(h->hhdm_offset + phys);
+    return value;
+}
+
 #ifndef ZEAL_PI_DIAG
 static __attribute__((always_inline)) inline void native_desktop_start(const struct zeal_handoff *h) {
     if (h->revision >= 8 && h->size >= offsetof(struct zeal_handoff, boot_counter) + sizeof(h->boot_counter))
@@ -21540,6 +21780,26 @@ static __attribute__((always_inline)) inline void native_desktop_start(const str
         }
 #endif
         zc_init(sources, size, con_puts);
+        if (!zc_set_boot_memory_map(h))
+            con_puts("zc: Limine memory map unavailable to stock memory reports\n");
+    }
+    if ((h->flags & ZEAL_FLAG_STOCK_STARTOS_PROBE) && h->revision >= 3 &&
+        h->size >= offsetof(struct zeal_handoff, boot_media_type)) {
+        con_puts("kernel: stock StartOS execution probe begin\n");
+        zc_set_stock_startos_probe_trace(1);
+        int startos_status = zc_load("/StartOS.ZC");
+        zc_set_stock_startos_probe_trace(0);
+        con_puts("kernel: stock StartOS execution probe returned status=");
+        uart_put_u64_hex(g_uart, (uint64_t)(int64_t)startos_status);
+        con_puts("\n");
+        if (!startos_status) {
+            /* Keep the source tasks running after the startup parent returns.
+             * This diagnostic owns the framebuffer and has no UART shell. */
+            g_fb_console_quiet = 1;
+            for (;;)
+                zc_idle_step();
+        }
+        return;
     }
 #ifdef ZEAL_FORCE_PI4
     con_puts("\nPI-DESKTOP-2: native ZealC / source graphics startup\n");
@@ -21575,9 +21835,7 @@ void kernel_entry(const struct zeal_handoff *h) {
         }
     }
 
-#if defined(ZEAL_FORCE_PI4) && !defined(ZEAL_PI_DIAG)
     g_kernel_handoff = h;
-#endif
 
     if (h->revision >= 7 &&
         h->size >= offsetof(struct zeal_handoff, install_image_size) +
@@ -22858,6 +23116,16 @@ void kernel_entry(const struct zeal_handoff *h) {
         } else {
             g_uart = (volatile uint8_t *)(h->hhdm_offset + h->uart_phys);
         }
+    }
+
+    if (h->flags & ZEAL_FLAG_MP_PROBE) {
+        uint32_t expected = 0, online = 0;
+        int mp_rc = mp_probe_start(h, &expected, &online);
+        uart_puts(g_uart, "kernel: mp ap_online=");
+        uart_put_u32_dec(g_uart, online);
+        uart_puts(g_uart, "/");
+        uart_put_u32_dec(g_uart, expected);
+        uart_puts(g_uart, mp_rc == 0 ? " status=ok\n" : " status=error\n");
     }
 
     /* Keep Pi hardware diagnostics on their existing path. */

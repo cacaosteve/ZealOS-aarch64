@@ -18,7 +18,7 @@ $(BUILD)/zc/font_std_data.h: upstream/pinned/Kernel/FontStd.ZC upstream/pinned/K
 	python3 scripts/generate-font-std.py $< $@
 $(BUILD)/zc/%.o: third_party/aiwnios/c/%.c $(ZC_HEADERS) src/zc/build.mk | $(BUILD)/zc
 	$(CLANG) $(ZC_FLAGS) -w -Wno-incompatible-pointer-types -Wno-int-conversion -c $< -o $@
-$(BUILD)/zc/runtime.o: src/zc/runtime.c src/fb_font.h $(ZC_HEADERS) $(BUILD)/zc/font_std_data.h src/zc/build.mk | $(BUILD)/zc
+$(BUILD)/zc/runtime.o: src/zc/runtime.c src/fb_font.h src/memory_map_compat.h $(ZC_HEADERS) $(BUILD)/zc/font_std_data.h src/zc/build.mk | $(BUILD)/zc
 	$(CLANG) $(ZC_FLAGS) -Wall -Wextra -c $< -o $@
 $(BUILD)/zc/libc.o: src/zc/libc.c $(ZC_HEADERS) src/zc/build.mk | $(BUILD)/zc
 	$(CLANG) $(ZC_FLAGS) -Wall -Wextra -c $< -o $@
@@ -39,10 +39,13 @@ $(BUILD)/sources.tar: $(ZC_SOURCES) third_party/aiwnios/LICENSE scripts/build-so
 check-upstream:
 	python3 scripts/check-upstream.py
 check-compat: check-upstream iso
-	QEMU="$(QEMU)" QEMU_VIRT="$(QEMU_VIRT)" FW_CODE="$(FW_CODE)" FW_VARS_IN="$(FW_VARS_IN)" python3 scripts/check-compat.py
+	QEMU="$(QEMU)" QEMU_VIRT="$(QEMU_VIRT)" FW_CODE="$(FW_CODE)" FW_VARS_IN="$(FW_VARS_IN)" ZEAL_TEST_ISO="$(ISO)" python3 scripts/check-compat.py
 check-compat-pci: check-upstream esp
 	python3 scripts/check-arm64-source.py
 	QEMU="$(QEMU)" QEMU_VIRT="$(QEMU_VIRT)" FW_CODE="$(FW_CODE)" FW_VARS_IN="$(FW_VARS_IN)" python3 scripts/check-compat.py --pci --probe-gui-keyboard
+	QEMU="$(QEMU)" QEMU_VIRT="$(QEMU_VIRT)" FW_CODE="$(FW_CODE)" FW_VARS_IN="$(FW_VARS_IN)" python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/TaskFocusRing.ZC --probe-source-call TaskRoundRobinChecks
+	QEMU="$(QEMU)" QEMU_VIRT="$(QEMU_VIRT)" FW_CODE="$(FW_CODE)" FW_VARS_IN="$(FW_VARS_IN)" python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/TaskTimer.ZC --probe-source-call TaskSleepUntilChecks
+	QEMU="$(QEMU)" QEMU_VIRT="$(QEMU_VIRT)" FW_CODE="$(FW_CODE)" FW_VARS_IN="$(FW_VARS_IN)" python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/IntrinsicNumeric.ZC --probe-source-call IntrinsicNumericChecks
 	QEMU="$(QEMU)" QEMU_VIRT="$(QEMU_VIRT)" FW_CODE="$(FW_CODE)" FW_VARS_IN="$(FW_VARS_IN)" python3 scripts/check-compat.py --pci --probe-module /System/Math/MathODE.ZC
 check-gui-terminal: check-upstream esp
 	python3 scripts/check-arm64-source.py
@@ -56,7 +59,7 @@ check-stock-programs: check-upstream esp
 check-stock-interactive: check-upstream esp
 	QEMU="$(QEMU)" QEMU_VIRT="$(QEMU_VIRT)" FW_CODE="$(FW_CODE)" FW_VARS_IN="$(FW_VARS_IN)" python3 scripts/check-compat.py --usb-input nec --probe-stock-interactive
 check-program-catalog: check-upstream esp
-	python3 scripts/check-compat.py --pci --probe-program-catalog
+	QEMU="$(QEMU)" QEMU_VIRT="$(QEMU_VIRT)" FW_CODE="$(FW_CODE)" FW_VARS_IN="$(FW_VARS_IN)" ZEAL_COMPAT_LOG_PATH=build/check-program-catalog-pci.log python3 scripts/check-compat.py --pci --probe-program-catalog
 .PHONY: check-doc-bytes check-doc-includes
 check-doc-bytes:
 	python3 scripts/check-doc-bytes.py

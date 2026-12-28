@@ -3,6 +3,7 @@
 
 #define PROGRESS_BAR_HEIGHT 20
 #define PROGRESS_BAR_WIDTH (3 * GR_WIDTH / 4)
+I64 progress_bar_draw_calls = 0;
 U0 DrawProgressBars(CDC *dc)
 {
 	I64 i, j, k, n, m;
@@ -63,11 +64,19 @@ U0 DrawProgressBars(CDC *dc)
 		}
 	}
 }
-I64 WinProgressBarsChecks(CTask *task)
+U0 DrawProgressBarsProbe(CDC *dc)
+{//Keep the stock body byte-for-byte while observing callback invocation.
+    progress_bar_draw_calls++;
+    DrawProgressBars(dc);
+}
+I64 WinProgressBarsCurrentChecks(CTask *task)
 {
-    I64 i, old_scroll_x;
+    I64 i, j, old_scroll_x, old_left, old_right, old_top, old_bottom;
+    I64 old_width, old_height, result, green_label_pixels;
     F64 old_time;
     U8 *formatted;
+    CDC *dc;
+    CProgress old_progresses[PROGRESS_BARS_NUM];
     U0 (*old_final_screen_update)(CDC *dc);
     if (!task || !TaskValidate(task))
         return 119;
@@ -82,7 +91,11 @@ I64 WinProgressBarsChecks(CTask *task)
     Free(formatted);
     old_time = tS;
     old_scroll_x = Fs->scroll_x;
+    old_left = Fs->win_left; old_right = Fs->win_right;
+    old_top = Fs->win_top; old_bottom = Fs->win_bottom;
+    old_width = Fs->win_width; old_height = Fs->win_height;
     old_final_screen_update = gr.fp_final_screen_update;
+    MemCopy(&old_progresses, sys_progresses, sizeof(old_progresses));
     for (i = 0; i < PROGRESS_BARS_NUM; i++)
     {
         sys_progresses[i].val = 0;
@@ -95,20 +108,47 @@ I64 WinProgressBarsChecks(CTask *task)
     sys_progresses[0].max = 4;
     sys_progresses[0].t0 = 1.25;
     tS = 2.5;
-    // A final screen overlay must ignore the owning task's local scroll.
-    Fs->scroll_x = 16;
-    gr.fp_final_screen_update = &DrawProgressBars;
-    GrUpdateTasks;
+    // GrUpdateScreen runs as the full-screen Window Manager task in stock.
+    // Give the fixture that task's full-screen clip and zero scroll. GrRect
+    // applies scroll_x/y to screen-bitmap drawing, including final overlays.
+    Fs->win_left = Fs->win_top = 0;
+    Fs->win_right = GR_WIDTH - 1;
+    Fs->win_bottom = GR_HEIGHT - 1;
+    Fs->win_width = GR_WIDTH;
+    Fs->win_height = GR_HEIGHT;
+    WinDerivedValsUpdate(Fs);
+    Fs->scroll_x = 0;
+    gr.fp_final_screen_update = &DrawProgressBarsProbe;
+    progress_bar_draw_calls = 0;
+    // Exercise the same final-overlay alias used by GrUpdateScreen without
+    // advancing the live frame/cache used by later window interaction tests.
+    dc = DCAlias(gr.dc2, Fs);
+    dc->flags |= DCF_ON_TOP;
+    (*gr.fp_final_screen_update)(dc);
+    DCDel(dc);
     gr.fp_final_screen_update = old_final_screen_update;
     tS = old_time;
     Fs->scroll_x = old_scroll_x;
-    if (ZcFbTextPixel(120, 240) != 0x0055ff55)
-        return 120;
-    if (ZcFbTextPixel(401, 240) != 0)
-        return 121;
-    // The elapsed-time branch formats 1.25 seconds as "1.3s" (the
-    // ZealOS default %f precision), so the centered "2/4 1.3s" starts at 368.
-    if (ZcFbTextPixel(370, 236) != 0x0000aa00)
-        return 122;
-    return 42;
+    green_label_pixels = 0;
+    for (i = 232; i < 248; i++)
+        for (j = 400; j < 432; j++)
+            if (gr.dc2->body[i * GR_WIDTH + j] == GREEN)
+                green_label_pixels++;
+    result = 42;
+    if (!progress_bar_draw_calls)
+        result = 124;
+    else if (gr.dc2->body[240 * GR_WIDTH + 120] != LTGREEN)
+        result = 120;
+    // Check the top border row, away from the fill and progress label.
+    else if (gr.dc2->body[230 * GR_WIDTH + 500] != BLACK)
+        result = 0x20000 | ((gr.dc2->body[230 * GR_WIDTH + 500] & 0xff) << 8);
+    else if (!green_label_pixels)
+        // Check the right part of the label, beyond the green fill area.
+        result = 122;
+    Fs->win_left = old_left; Fs->win_right = old_right;
+    Fs->win_top = old_top; Fs->win_bottom = old_bottom;
+    Fs->win_width = old_width; Fs->win_height = old_height;
+    WinDerivedValsUpdate(Fs);
+    MemCopy(sys_progresses, &old_progresses, sizeof(old_progresses));
+    return result;
 }

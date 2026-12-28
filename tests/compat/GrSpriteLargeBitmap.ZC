@@ -1,0 +1,69 @@
+// The last source pixel and a following sprite record must both be rendered.
+I64 GrSpriteLargeBitmapChecks()
+{
+    CDC *dc=DCNew(32,32); U8 *s; I32 f[4], p; I64 n=800*601, result=42;
+    if (!dc) return 1;
+    s=CAlloc(17+n+12); if (!s) { DCDel(dc); return 1; }
+    MemSet(dc->body,0,dc->width_internal*dc->height);
+    s[0]=SPT_BITMAP; f[0]=-799; f[1]=-600; f[2]=800; f[3]=601;
+    MemCopy(s+1,f,16); MemSet(s+17,TRANSPARENT,n); s[17+n-1]=5;
+    // The bitmap must not change the active color of the following point.
+    s[17+n]=SPT_PT;
+    p=2; MemCopy(s+18+n,&p,4); MemCopy(s+22+n,&p,4);
+    dc->color=7; Sprite3(dc,0,0,0,s);
+    if (dc->body[0]!=5 || dc->body[2*dc->width_internal+2]!=7) result=2;
+    Free(s); DCDel(dc); return result;
+}
+
+I64 large_bitmap_calls, large_bitmap_first_y, large_bitmap_last_y, large_bitmap_color_seen;
+U0 LargeBitmapTransform(CDC *dc, I64 *x, I64 *y, I64 *z)
+{
+    if (!large_bitmap_calls) { large_bitmap_first_y=*y; dc->color.c1.color=12; }
+    else large_bitmap_color_seen=dc->color.c1.color;
+    large_bitmap_last_y=*y; large_bitmap_calls++;
+    *x=3; *y=3;
+}
+
+// Both nontransparent texels cross the yield boundary and map to one pixel.
+I64 GrSpriteLargeBitmapTransformChecks()
+{
+    CDC *dc=DCNew(32,32); U8 *s; I32 f[4]; I64 n=800*601, result=42;
+    if (!dc) return 1;
+    s=CAlloc(18+n); if (!s) { DCDel(dc); return 1; }
+    MemSet(dc->body,0,dc->width_internal*dc->height);
+    s[0]=SPT_BITMAP; f[0]=0; f[1]=0; f[2]=800; f[3]=601;
+    MemCopy(s+1,f,16); MemSet(s+17,TRANSPARENT,n);
+    s[17]=5; s[17+n-1]=7;
+    large_bitmap_calls=0; large_bitmap_color_seen=-1; dc->transform=&LargeBitmapTransform;
+    dc->flags |= DCF_TRANSFORMATION; Sprite3(dc,0,0,0,s);
+    if (large_bitmap_calls!=2 || large_bitmap_first_y!=0 ||
+        large_bitmap_last_y!=600 || large_bitmap_color_seen!=12 ||
+        dc->body[3*dc->width_internal+3]!=7)
+        result=2;
+    Free(s); DCDel(dc); return result;
+}
+
+// Wide and tall packed bitmaps can exceed 4096 while clipping into the CDC.
+I64 GrSpriteWideBitmapChecks()
+{
+    CDC *dc; U8 *s; I32 f[4],p; I64 c,n,stride,result=42;
+    for (c=0;c<3;c++)
+    {
+        dc=DCNew(32,32); if (!dc) return 1;
+        if (!c) { f[0]=-4096; f[1]=0; f[2]=4097; f[3]=1; }
+        else if (c==1) { f[0]=0; f[1]=-4096; f[2]=8; f[3]=4097; }
+        else { f[0]=-480000; f[1]=0; f[2]=480001; f[3]=1; }
+        stride=(f[2]+7)&~7; n=stride*f[3]; s=CAlloc(17+n+10);
+        if (!s) {DCDel(dc); return 2;}
+        MemSet(dc->body,0,dc->width_internal*dc->height);
+        s[0]=SPT_BITMAP; MemCopy(s+1,f,16); MemSet(s+17,TRANSPARENT,n);
+        if (!c) s[17+4096]=5;
+        else if (c==1) s[17+(4096*stride)]=5;
+        else s[17+480000]=5;
+        s[17+n]=SPT_PT; p=2; MemCopy(s+18+n,&p,4); MemCopy(s+22+n,&p,4);
+        dc->color=7; Sprite3(dc,0,0,0,s);
+        if (dc->body[0]!=5 || dc->body[2*dc->width_internal+2]!=7) result=10+c;
+        Free(s); DCDel(dc); if (result!=42) return result;
+    }
+    return result;
+}

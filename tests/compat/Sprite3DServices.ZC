@@ -223,11 +223,16 @@ I64 Sprite3DServiceChecks()
     // matrix wrapper enters the existing bounded mesh rasterizer.
     MemSet(dc->body, 0, dc->width_internal * dc->height);
     Mat4x4IdentEqu(dc->r);
+    if (sprite_debug_mesh_enabled || sprite_debug_mesh_raster_active)
+        return 31;
     mesh_result = SpriteMesh0(dc, mesh, 40, 40, 0, FALSE, FALSE,
-            0, 0, 0, 0, 480000, &mesh_work);
+            0, 0, 0, 0, 480000, &mesh_work, TRUE);
     if (mesh_result != mesh_bytes - sizeof(CSpriteBase) || mesh_work < 20)
         return 0x6100000000000000 | ((mesh_result & 0xFFFFF) << 32) |
                 (mesh_work & 0xFFFFFFFF);
+    if (sprite_debug_mesh_pixel_attempts || sprite_debug_mesh_pixel_writes ||
+            sprite_debug_mesh_raster_active)
+        return 32;
     pixel_count = Sprite3DMeshBounds(dc, &min_x, &min_y, &max_x, &max_y);
     if (pixel_count < 20)
         return 0x6200000000000000 | (pixel_count & 0xFFFFFFFF);

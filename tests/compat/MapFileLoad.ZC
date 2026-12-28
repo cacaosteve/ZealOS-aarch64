@@ -1,0 +1,129 @@
+I64 MapFileBinaryChecks()
+{
+    CHashSrcSym *sym = CAlloc(0x200);
+    CDoc *doc = DocNew("/Home/ARMMapBinary.MAP");
+    CDocEntry *entry;
+    CDocBin *binary;
+    CDebugInfo *info;
+    if (!sym || !doc)
+        return 1;
+    sym->str = StrNew("ARMMapBinary");
+    sym->type = HTT_FUN;
+    sym->src_link = StrNew("old");
+    ZcGuestHashAdd(sym, Fs->hash_table);
+    DocPrint(doc, "$$LK,\"ARMMapBinary\",A=\"FI:::/Home/Binary.ZC,1\"$$");
+    for (entry = doc->head.next; entry != doc && entry->type_u8 != DOCT_LINK;
+         entry = entry->next) {}
+    if (entry == doc)
+        return 2;
+    binary = CAlloc(sizeof(CDocBin), doc->mem_task);
+    info = CAlloc(16, doc->mem_task);
+    if (!binary || !info)
+        return 3;
+    info->min_line = 1;
+    info->max_line = 1;
+    info->body[0] = 5;
+    info->body[1] = 9;
+    binary->num = 1;
+    binary->size = 16;
+    binary->data = info;
+    QueueInsert(binary, doc->bin_head.last);
+    entry->bin_num = 1;
+    entry->bin_data = binary;
+    entry->de_flags |= DOCEF_HAS_BIN;
+    if (!DocWrite(doc))
+        return 4;
+    DocDel(doc);
+    MapFileLoad("/Home/ARMMapBinary");
+    if (!sym->src_link || StrCompare(sym->src_link, "FI:C:/Home/Binary.ZC,1") ||
+        !sym->debug_info || sym->debug_info->min_line != 1 ||
+        sym->debug_info->max_line != 1 || sym->debug_info->body[0] != 5 ||
+        sym->debug_info->body[1] != 9)
+        return 5;
+    return 42;
+}
+I64 MapFileLoadChecks()
+{
+    U8 *map = "$LK,\"ARMMapProbe\",A=\"FI:::/Home/MapProbe.ZC,5\"$\n";
+    U8 *home_map = "$LK,\"ARMMapProbe\",A=\"FI:~:/Home/MapProbe.ZC,7\"$\n";
+    CHashDefineStr *sym = DefineLoad("ARMMapProbe", "mapped", 0);
+    if (!sym || FileWrite("/Home/ARMMapProbe.MAP", map, StrLen(map)) != StrLen(map))
+        return 1;
+    MapFileLoad("/Home/ARMMapProbe");
+    if (!sym->src_link || StrCompare(sym->src_link, "FI:C:/Home/MapProbe.ZC,5"))
+    {
+        "map link: %s\n", sym->src_link;
+        return 2;
+    }
+    if (FileWrite("/Home/ARMMapProbe.MAP", home_map, StrLen(home_map)) != StrLen(home_map))
+        return 3;
+    MapFileLoad("/Home/ARMMapProbe.MAP");
+    if (!sym->src_link || StrCompare(sym->src_link, "FI:C:/Home/MapProbe.ZC,7"))
+        return 4;
+    MapFileLoad("/Home/NoSuchMap");
+    if (!sym->src_link || StrCompare(sym->src_link, "FI:C:/Home/MapProbe.ZC,7"))
+        return 5;
+    if (MapFileBinaryChecks != 42)
+        return 6;
+    return 42;
+}
+
+// Reject a binary map entry whose line range exceeds its payload.
+I64 MapFileMalformedChecks()
+{
+    CHashSrcSym *sym;
+    CDoc *doc;
+    CDocEntry *entry;
+    CDocBin *binary;
+    CDebugInfo *info;
+    I64 variant;
+    for (variant = 0; variant < 4; variant++)
+    {
+        sym = CAlloc(0x200);
+        doc = DocNew("/Home/ARMMapBad.MAP");
+        if (!sym || !doc)
+            return 1;
+        sym->str = MStrPrint("ARMMapBad%d", variant);
+        sym->type = HTT_FUN;
+        ZcGuestHashAdd(sym, Fs->hash_table);
+        DocPrint(doc, "$$LK,\"%s\",A=\"FI:::/Home/Bad.ZC,1\"$$", sym->str);
+        for (entry = doc->head.next; entry != doc && entry->type_u8 != DOCT_LINK;
+             entry = entry->next) {}
+        if (entry == doc)
+            return 2;
+        binary = CAlloc(sizeof(CDocBin), doc->mem_task);
+        info = CAlloc(16, doc->mem_task);
+        if (!binary || !info)
+            return 3;
+        info->min_line = 1;
+        info->max_line = 3; // Four body entries require 24 bytes, not 16.
+        if (variant == 1)
+        {
+            info->min_line = 3;
+            info->max_line = 1;
+        }
+        if (variant == 2)
+        {
+            info->min_line = 0;
+            info->max_line = U32_MAX;
+        }
+        info->body[0] = 5;
+        binary->num = 1;
+        binary->size = 16;
+        if (variant == 3)
+            binary->size = 8; // Header only; neither body nor sentinel.
+        binary->data = info;
+        QueueInsert(binary, doc->bin_head.last);
+        entry->bin_num = 1;
+        entry->bin_data = binary;
+        entry->de_flags |= DOCEF_HAS_BIN;
+        if (!DocWrite(doc))
+            return 4;
+        DocDel(doc);
+        MapFileLoad("/Home/ARMMapBad");
+        if (sym->debug_info || !sym->src_link ||
+            StrCompare(sym->src_link, "FI:C:/Home/Bad.ZC,1"))
+            return 5 + variant;
+    }
+    return 42;
+}

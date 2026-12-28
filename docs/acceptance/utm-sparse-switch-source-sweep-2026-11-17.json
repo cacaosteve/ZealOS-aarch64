@@ -1,0 +1,1482 @@
+{
+  "date": "2026-11-17",
+  "scope": "Compile-only QEMU PCI guest program catalog with bundled source overlays, not runtime or complete unchanged-source validation.",
+  "upstream_source_commit": "eee210f4379ba3d00b47507f336a158eefb2c993",
+  "kernel_sha256": "e58e622b8711dc0038bea0506f977ebd16a81ec645fbcc7027e241694dde15de",
+  "counts": {
+    "compiled": 243,
+    "blocked": 91,
+    "skipped": 6
+  },
+  "normal_loads": [
+    {
+      "path": "/Apps/ToTheFront/Load.ZC",
+      "loaded": true,
+      "output": "WARN /Apps/ToTheFront/Load.ZC:1:13 AIWN ignore's #help_index's ignored by the C side\r\nWARN /Apps/ToTheFront/Load.ZC:13:13 AIWN ignore's #help_index's ignored by the C side\r\nnormal_load=1\r\nzc: executed\r\n> "
+    },
+    {
+      "path": "/Apps/X-Caliber/Load.ZC",
+      "loaded": true,
+      "output": "WARN /Apps/X-Caliber/Load.ZC:1:13 AIWN ignore's #help_index's ignored by the C side\r\nWARN /Apps/X-Caliber/Load.ZC:7:13 AIWN ignore's #help_index's ignored by the C side\r\nnormal_load=1\r\nzc: executed\r\n> "
+    }
+  ],
+  "programs": [
+    {
+      "path": "/Apps/Budget/Run.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/GrModels/Run.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/KeepAway/Run.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Logic/Run.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Psalmody/Run.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Span/Run.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Strut/Run.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/TimeClock/Load.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Titanium/Run.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/ToTheFront/Run.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Vocabulary/Run.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/X-Caliber/Run.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Budget/BgtAccts.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Budget/BgtEntry.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Budget/BgtFile.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Budget/BgtMain.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Budget/BgtStrs.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Budget/BgtTemplate.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Budget/Budget.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Budget/Install.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Budget/Load.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/GrModels/BallGen.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/GrModels/Load.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/GrModels/ManGen.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/GrModels/Models.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/KeepAway/KeepAway.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/KeepAway/Load.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Logic/Load.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Logic/Logic.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Psalmody/Examples/childish.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Psalmody/Examples/night.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Psalmody/Examples/prosper.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Psalmody/Install.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Psalmody/JukeBox.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Psalmody/JukePuppet.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Psalmody/Load.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Psalmody/Psalmody.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Psalmody/PsalmodyCtrls.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Psalmody/PsalmodyDraw.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Psalmody/PsalmodyFile.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Psalmody/PsalmodyMain.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Span/Install.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Span/Load.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Span/SpanBridge.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Span/SpanDerive.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Span/SpanMain.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Span/SpanNew.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Strut/Load.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Strut/Strut.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/TimeClock/Install.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/TimeClock/TimeClk.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Titanium/Load.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Titanium/Titanium.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/ToTheFront/AIs/Human.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/ToTheFront/AIs/SimpleAI.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/ToTheFront/Install.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/ToTheFront/Load.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/ToTheFront/TTFDraw.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/ToTheFront/TTFFire.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/ToTheFront/TTFGlobals.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/ToTheFront/TTFInit.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/ToTheFront/TTFLib.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/ToTheFront/TTFMove.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/ToTheFront/TTFVis.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/ToTheFront/ToTheFront.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Vocabulary/Load.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/Vocabulary/VocabQuiz.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/X-Caliber/Load.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/X-Caliber/X-Caliber.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Apps/X-Caliber/XCCtrls.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/GrMath.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/GrPrimatives.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Graphics/Doodle.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Graphics/Life.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Games/MassSpring.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Games/BlackDiamond.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Games/BomberGolf.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Games/CastleFrankenstein.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Games/CircleTrace.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Games/DunGen.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Games/FlapBat.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Games/RawHide.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Games/Talons.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Games/Varoom.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Games/Wenceslas.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Games/ZoneOut.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/Progress.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Demo/RegistryDemo.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/HtmlGen.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/DoDistro.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Load.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Drivers/Run.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Drivers/VirtIONet.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Programs/FTPClient.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Programs/Gopher.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Programs/TCPChatClient.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Programs/TCPChatServer.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Programs/Telnet/Telnet.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Programs/UDPChat.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/PaletteEditor/Run.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/SSE.ZC",
+      "result": "skipped",
+      "diagnostic": "not compiled: this upstream diagnostic specifically uses x86 SSE instructions; it is not an ARM64 program"
+    },
+    {
+      "path": "/Home/Net/Drivers/E1000.ZC",
+      "result": "skipped",
+      "diagnostic": "not compiled: stock driver requires a legacy x86 PCI NIC; ARM64 target network path is VirtIO-net"
+    },
+    {
+      "path": "/Home/Net/Drivers/PCNet.ZC",
+      "result": "skipped",
+      "diagnostic": "not compiled: stock driver requires a legacy x86 PCI NIC; ARM64 target network path is VirtIO-net"
+    },
+    {
+      "path": "/Home/Net/Drivers/RTL8139.ZC",
+      "result": "skipped",
+      "diagnostic": "not compiled: stock driver requires a legacy x86 PCI NIC; ARM64 target network path is VirtIO-net"
+    },
+    {
+      "path": "/Home/Net/Programs/Telnet/Extra/TelnetGr.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Programs/Telnet/TelnetANSI.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Programs/Telnet/TelnetClass.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Programs/Telnet/TelnetHelpers.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Programs/Telnet/TelnetNegotiation.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Protocols/ARP.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Protocols/DHCP.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Protocols/DNS.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Protocols/Ethernet.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Protocols/ICMP.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Protocols/IPV4.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Protocols/Sockets.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Protocols/TCP/MakeTCP.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Protocols/TCP/TCP.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Protocols/TCP/TCPHandler.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Protocols/TCP/TCPTree.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Protocols/UDP/MakeUDP.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Protocols/UDP/UDP.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Protocols/UDP/UDPTree.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Start.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/ARPTest.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/DHCPTest0.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/DHCPTest1.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/DHCPTest2.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/DNSTest.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/EthernetTest.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/HostTest0.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/HostTest1.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/ICMPTest.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/ICMPTest0.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/ICMPTest1.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/IPV4Test.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/PCNetTest.ZC",
+      "result": "skipped",
+      "diagnostic": "not compiled: test calls PCNet driver symbols; the ARM64 target uses VirtIO-net"
+    },
+    {
+      "path": "/Home/Net/Tests/TCPEchoClient.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/TCPEchoServer.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/TCPTest0.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/TCPTest1.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/TCPTest2.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/UDPSocketTest0.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/UDPSocketTest1.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/UDPSocketTest2.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/UDPTest0.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Tests/UDPTest1.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Utilities/BST.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Utilities/JSON/JSON.ZC",
+      "result": "skipped",
+      "diagnostic": "not compiled: upstream source depends on compiler-private LexExcept API not exposed by the ARM64 native compiler"
+    },
+    {
+      "path": "/Home/Net/Utilities/NetHandler.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Utilities/NetLog.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Utilities/NetQueue.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Home/Net/Utilities/Ping.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Compiler/Asm.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/Asm.ZC:4:13 Expected ':' after label candidate 'LexExcept'."
+    },
+    {
+      "path": "/Compiler/AsmInit.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/AsmInit.ZC:64:18 Expected ':' after label candidate 'CInternalType'."
+    },
+    {
+      "path": "/Compiler/AsmLib.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/AsmLib.ZC:155:27 Unknown symbol 'IsLexExpression2Bin'."
+    },
+    {
+      "path": "/Compiler/AsmResolve.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/AsmResolve.ZC:32:14 Expected ':' after label candidate 'LexExcept'."
+    },
+    {
+      "path": "/Compiler/BackA.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/BackA.ZC:21:9 Expected ':' after label candidate 'ICMov'."
+    },
+    {
+      "path": "/Compiler/BackB.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/BackB.ZC:3:8 Expected ':' after label candidate 'ICMov'."
+    },
+    {
+      "path": "/Compiler/BackC.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/BackC.ZC:35:9 Expected ':' after label candidate 'ICMov'."
+    },
+    {
+      "path": "/Compiler/BackFA.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/BackFA.ZC:29:35 Unknown symbol 'intermediate_code_table'."
+    },
+    {
+      "path": "/Compiler/BackFB.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/BackFB.ZC:10:24 Expected ':' after label candidate 'CompSetFloatOpPushPop'."
+    },
+    {
+      "path": "/Compiler/BackLib.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/BackLib.ZC:67:71 Unknown symbol 'OptLag1'."
+    },
+    {
+      "path": "/Compiler/CExcept.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/CExcept.ZC:213:27 Unknown symbol 'IC_END_EXP'."
+    },
+    {
+      "path": "/Compiler/CExterns.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/CExterns.ZC:18:48 Expected a type name."
+    },
+    {
+      "path": "/Compiler/CHash.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/CHash.ZC:30:40 AArch64 external data 'mem_boot_base' is not bound."
+    },
+    {
+      "path": "/Compiler/CInit.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/CInit.ZC:26:45 Expected ':' after label candidate 'CIntermediateStruct'."
+    },
+    {
+      "path": "/Compiler/CMain.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/CMain.ZC:10:11 Expected ':' after label candidate 'COCPush'."
+    },
+    {
+      "path": "/Compiler/CMisc.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/CMisc.ZC:11:5 Unknown symbol 'asm'."
+    },
+    {
+      "path": "/Compiler/Lex.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/Lex.ZC:175:14 Expected ':' after label candidate 'cmp'."
+    },
+    {
+      "path": "/Compiler/LexLib.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/LexLib.ZC:128:13 Expected ':' after label candidate 'LexExcept'."
+    },
+    {
+      "path": "/Compiler/OptLib.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/OptLib.ZC:23:26 Unknown symbol 'IC_NOP1'."
+    },
+    {
+      "path": "/Compiler/OptPass012.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/OptPass012.ZC:48:35 Unknown symbol 'intermediate_code_table'."
+    },
+    {
+      "path": "/Compiler/OptPass3.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/OptPass3.ZC:1:36 Expected a type name."
+    },
+    {
+      "path": "/Compiler/OptPass4.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/OptPass4.ZC:6:33 Unknown symbol 'IC_IMM_I64'."
+    },
+    {
+      "path": "/Compiler/OptPass5.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/OptPass5.ZC:13:21 Unknown symbol 'IC_NOP2'."
+    },
+    {
+      "path": "/Compiler/OptPass6.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/OptPass6.ZC:5:33 Unknown symbol 'IC_IMM_I64'."
+    },
+    {
+      "path": "/Compiler/OptPass789A.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/OptPass789A.ZC:1:41 Expected a type name."
+    },
+    {
+      "path": "/Compiler/ParseExp.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/ParseExp.ZC:22:15 Unknown symbol 'IC_ADD'."
+    },
+    {
+      "path": "/Compiler/ParseLib.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/ParseLib.ZC:26:27 Unknown symbol 'IC_DEREF'."
+    },
+    {
+      "path": "/Compiler/ParseStatement.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/ParseStatement.ZC:6:13 Expected ':' after label candidate 'LexExcept'."
+    },
+    {
+      "path": "/Compiler/ParseVar.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/ParseVar.ZC:17:14 Expected ':' after label candidate 'LexExcept'."
+    },
+    {
+      "path": "/Compiler/Templates.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/Templates.ZC:1:5 Unknown symbol 'asm'."
+    },
+    {
+      "path": "/Compiler/UAsm.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Compiler/UAsm.ZC:34:18 Unknown symbol 'uasm'."
+    },
+    {
+      "path": "/Misc/Auto/AutoDistro.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Misc/Auto/AutoDistro.ZC:20:13 Expected ':' after label candidate 'BootDVDIns'."
+    },
+    {
+      "path": "/Misc/Auto/AutoFullDistro0.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Misc/Auto/AutoFullDistro0.ZC:22:13 Expected ':' after label candidate 'BootMHDIns'."
+    },
+    {
+      "path": "/Misc/Auto/AutoFullDistro1.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Misc/Auto/AutoFullDistro1.ZC:22:13 Expected ':' after label candidate 'BootMHDIns'."
+    },
+    {
+      "path": "/Misc/Auto/AutoFullDistro2.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Misc/Auto/AutoFullDistro2.ZC:22:13 Expected ':' after label candidate 'BootMHDIns'."
+    },
+    {
+      "path": "/Misc/Auto/AutoFullDistro3.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Misc/Auto/AutoFullDistro3.ZC:26:12 Expected ':' after label candidate 'BootHDIns'."
+    },
+    {
+      "path": "/Misc/Auto/AutoFullDistro4.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Misc/Auto/AutoFullDistro5.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Misc/Auto/AutoFullDistro5.ZC:7:28 Unknown symbol 'LineRep'."
+    },
+    {
+      "path": "/Misc/Auto/AutoInstall.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Misc/Auto/AutoInstall.ZC:66:10 Expected ':' after label candidate 'SATARep'."
+    },
+    {
+      "path": "/Misc/Auto/BootMHD2.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Misc/Auto/BootMHD2.ZC:6:5 Unknown symbol 'asm'."
+    },
+    {
+      "path": "/Misc/Auto/HomeSys.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Misc/Auto/Once.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/Misc/DoDistro.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Misc/DoDistro.ZC:19:13 Expected ':' after label candidate 'BootDVDIns'."
+    },
+    {
+      "path": "/Misc/OSInstall.ZC",
+      "result": "blocked",
+      "diagnostic": "WARN:LIMINE_HDD_FILE:1:30 TRACE LexErr at LIMINE_HDD_FILE:1:30: I can't find file '/Boot/Limine-BIOS-HDD.HH'."
+    },
+    {
+      "path": "/Misc/OSTestSuite.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/Misc/OSTestSuite.ZC:545:13 Expected ':' after label candidate 'InSetMouse'."
+    },
+    {
+      "path": "/System/AutoComplete/ACDictGen.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/AutoComplete/ACFill.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/AutoComplete/ACInit.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/AutoComplete/ACTask.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/AutoComplete/MakeAC.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/BlkDev/DiskCheck.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/BlkDev/DiskPart.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/BlkDev/FileMgr.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/BlkDev/MakeZBlkDev.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/BlkDev/Mount.ZC:32:19 AArch64 external data 'dev' is not bound."
+    },
+    {
+      "path": "/System/BlkDev/Mount.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/BlkDev/Mount.ZC:32:19 AArch64 external data 'dev' is not bound."
+    },
+    {
+      "path": "/System/BlkDev/ZDiskA.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/BlkDev/ZDiskB.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Boot/BootDVD.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Boot/BootDVD.ZC:6:5 Unknown symbol 'asm'."
+    },
+    {
+      "path": "/System/Boot/BootDVDIns.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Boot/BootDVD.ZC:6:5 Unknown symbol 'asm'."
+    },
+    {
+      "path": "/System/Boot/BootHD.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Boot/BootHD.ZC:6:5 Unknown symbol 'asm'."
+    },
+    {
+      "path": "/System/Boot/BootHDIns.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Boot/BootHD.ZC:6:5 Unknown symbol 'asm'."
+    },
+    {
+      "path": "/System/Boot/BootMHD.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Boot/BootMHD.ZC:6:5 Unknown symbol 'asm'."
+    },
+    {
+      "path": "/System/Boot/BootMHD2.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Boot/BootMHD2.ZC:6:5 Unknown symbol 'asm'."
+    },
+    {
+      "path": "/System/Boot/BootMHDIns.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Boot/BootMHD.ZC:6:5 Unknown symbol 'asm'."
+    },
+    {
+      "path": "/System/Boot/BootRAM.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Boot/BootRAM.ZC:2:5 Unknown symbol 'asm'."
+    },
+    {
+      "path": "/System/Boot/DiskISO9660.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Boot/DiskISO9660.ZC:26:20 Expected ':' after label candidate 'FillU16Palindrome'."
+    },
+    {
+      "path": "/System/Boot/DiskISORedSea.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Boot/DiskISORedSea.ZC:36:34 Unknown symbol 'BDVD_START'."
+    },
+    {
+      "path": "/System/Boot/LimineMHDIns.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Boot/LimineMHDIns.ZC:73:57 sizeof expression size is invalid."
+    },
+    {
+      "path": "/System/Boot/MakeBoot.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Ctrls/CtrlsA.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Ctrls/CtrlsBttn.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Ctrls/CtrlsSlider.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Ctrls/MakeCtrls.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Debug.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Define.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Define.ZC:5:43 AArch64 external data 'mem_boot_base' is not bound."
+    },
+    {
+      "path": "/System/DevInfo.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/DevInfo.ZC:9:19 AArch64 external data 'dev' is not bound."
+    },
+    {
+      "path": "/System/DolDoc/DocBin.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocChar.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocClipBoard.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocCodeTools.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/DolDoc/DocCodeTools.ZC:84:36 Unknown symbol 'KW_ELSE'."
+    },
+    {
+      "path": "/System/DolDoc/DocDblBuf.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocEd.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocExterns.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocFile.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocFind.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocForm.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocGet.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocGr.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocHighlight.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocInit.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocLink.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocMacro.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocNew.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocPlain.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocPopUp.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocPutKey.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocPutS.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocRecalc.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/DolDoc/DocRecalc.ZC:331:12 Expected an expression before operator."
+    },
+    {
+      "path": "/System/DolDoc/DocRecalcLib.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocRun.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocTerm.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocTree.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/DocWidgetWiz.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/DolDoc/MakeDoc.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/DolDoc/DocRecalc.ZC:331:12 Expected an expression before operator."
+    },
+    {
+      "path": "/System/Externs.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/God/GodBible.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/God/GodDoodle.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/God/GodDoodle.ZC:31:24 Class 'U8i' is missing member 'width'"
+    },
+    {
+      "path": "/System/God/GodExterns.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/God/GodSong.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/God/GodSong.ZC:102:21 Unknown symbol 'GodBitsRemove'."
+    },
+    {
+      "path": "/System/God/HolySpirit.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/God/HolySpirit.ZC:181:51 Unknown symbol 'ST_BIBLE_LINES'."
+    },
+    {
+      "path": "/System/God/MakeGod.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/God/HolySpirit.ZC:181:51 Unknown symbol 'ST_BIBLE_LINES'."
+    },
+    {
+      "path": "/System/Gr/GrAsm.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Gr/GrAsm.ZC:2:5 Unknown symbol 'asm'."
+    },
+    {
+      "path": "/System/Gr/GrBitMap.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/GrComposites.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/GrDC.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/GrEnd.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/GrExterns.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/GrGlobals.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/GrInitA.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/GrInitB.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/GrPalette.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/GrScreen.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/GrSpritePlot.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Gr/GrSpritePlot.ZC:78:16 Expected ':' after label candidate 'GrTextBox3'."
+    },
+    {
+      "path": "/System/Gr/GrTextBase.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Gr/GrTextBase.ZC:4:5 Unknown symbol 'asm'."
+    },
+    {
+      "path": "/System/Gr/MakeGr.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Gr/GrTextBase.ZC:4:5 Unknown symbol 'asm'."
+    },
+    {
+      "path": "/System/Gr/ScreenCast.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/SpriteBitMap.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Gr/SpriteBitMap.ZC:283:24 Unknown symbol 'SPE_ABORT'."
+    },
+    {
+      "path": "/System/Gr/SpriteCode.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Gr/SpriteCode.ZC:253:25 Unknown symbol 'LexFirstRemove'."
+    },
+    {
+      "path": "/System/Gr/SpriteEd.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Gr/SpriteEd.ZC:70:50 Unknown symbol 'SpriteElemQueuedBaseSize'."
+    },
+    {
+      "path": "/System/Gr/SpriteMain.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Gr/SpriteMain.ZC:71:38 Unknown symbol 'SpriteSideBar2SpriteQueue'."
+    },
+    {
+      "path": "/System/Gr/SpriteMesh.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/SpriteNew.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Gr/SpriteSideBar.ZC",
+      "result": "blocked",
+      "diagnostic": "No first-error line captured."
+    },
+    {
+      "path": "/System/Hash.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Hash.ZC:317:23 Unknown symbol 'HashEntrySize'."
+    },
+    {
+      "path": "/System/InFile.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/MakeSystem.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Math/MathODE.ZC:658:24 AArch64 external data 'winmgr' is not bound."
+    },
+    {
+      "path": "/System/Math/Conversion.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Math/Conversion.ZC:27:12 Expected a type name."
+    },
+    {
+      "path": "/System/Math/F32.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Math/F32.ZC:31:12 Expected a type name."
+    },
+    {
+      "path": "/System/Math/MakeMath.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Math/Mat4.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Math/Mat4.ZC:8:28 Expected a type name."
+    },
+    {
+      "path": "/System/Math/Math.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Math/MathODE.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Math/NDArray.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Math/Tests/TestF32.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Math/Tests/TestF32.ZC:21:16 Expected ':' after label candidate 'CGLTex2D'."
+    },
+    {
+      "path": "/System/Math/Tests/TestMat4.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Math/Tests/TestVec.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Math/Types.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Math/Vec3.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Math/Vec3.ZC:12:55 Expected a type name."
+    },
+    {
+      "path": "/System/Math/Vec4.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Math/Vec4.ZC:12:62 Expected a type name."
+    },
+    {
+      "path": "/System/Memory.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Menu.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Mouse.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/PCILookUpSingle.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Registry.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Sound.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/TaskSettings.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Training.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Utils/CPURep.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Utils/ConversionScript.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Utils/ConversionScript.ZC:3:5 Expected ':' after label candidate 'FR'."
+    },
+    {
+      "path": "/System/Utils/Diff.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Utils/DocUtils.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Utils/DocUtils.ZC:22:9 Expected ':' after label candidate 'Touch'."
+    },
+    {
+      "path": "/System/Utils/Find.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Utils/HeapLog.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Utils/LineRep.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Utils/LinkCheck.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Utils/MakeUtils.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Utils/MemRep.ZC:86:72 Unknown symbol 'DriveUnused'."
+    },
+    {
+      "path": "/System/Utils/MemRep.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Utils/MemRep.ZC:86:72 Unknown symbol 'DriveUnused'."
+    },
+    {
+      "path": "/System/Utils/Merge.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Utils/Merge.ZC:19:53 Unknown symbol 'DF_ABORT_ALL_FILES'."
+    },
+    {
+      "path": "/System/Utils/Profiler.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Utils/StrUtils.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Utils/SysRep.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Utils/TaskRep.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Utils/TaskRep.ZC:18:26 Unknown symbol 'TaskMemAlloced'."
+    },
+    {
+      "path": "/System/Utils/ToDolDoc.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Utils/ToTXT.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Utils/VideoRep.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Utils/ZXERep.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/WallPaper.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/Win.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/WinMgr.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/System/ZSplash.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/HomeKeyPlugIns.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/HomeKeyPlugIns.ZC:129:17 Expected ':' after label candidate 'BootRAM'."
+    },
+    {
+      "path": "/HomeLocalize.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/HomeSys.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/HomeWrappers.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/HomeWrappers.ZC:10:14 Unknown symbol 'Find'."
+    },
+    {
+      "path": "/MakeHome.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:/System/Utils/MemRep.ZC:86:72 Unknown symbol 'DriveUnused'."
+    },
+    {
+      "path": "/Once.ZC",
+      "result": "compiled"
+    },
+    {
+      "path": "/StartOS.ZC",
+      "result": "blocked",
+      "diagnostic": "ERR:IC_BSF:2:1 Expected an intrinsic name after _intern."
+    }
+  ]
+}

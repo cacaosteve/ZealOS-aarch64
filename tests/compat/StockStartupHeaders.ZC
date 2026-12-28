@@ -1,0 +1,75 @@
+// Compile the same kernel/compiler header sequence used by pinned StartOS.ZC.
+#include "/Kernel/KernelA.HH"
+#include "/Compiler/CompilerA.HH"
+#include "/Kernel/KernelB.HH"
+#include "/Kernel/KernelC.HH"
+#include "/Compiler/CompilerB.HH"
+
+// Exercise the same startup directory macro used by stock top-level sources.
+Cd(__DIR__);;
+
+I64 stock_startup_cc_live;
+stock_startup_cc_live = 0;
+if (Fs)
+    stock_startup_cc_live += 1;
+if (Fs->last_cc)
+    stock_startup_cc_live += 2;
+if (Fs->last_cc && Fs->last_cc->lex_include_stack)
+    stock_startup_cc_live += 4;
+if (Fs->last_cc && Fs->last_cc->lex_include_stack &&
+    Fs->last_cc->lex_include_stack->full_name)
+    stock_startup_cc_live += 8;
+if (Gs)
+    stock_startup_cc_live += 16;
+I64 StockStartupHashPurgeChecks()
+{
+    CHashTable *table = HashTableNew(16, NULL);
+    CHash *older = CAlloc(sizeof(CHash), NULL);
+    CHash *current = CAlloc(sizeof(CHash), NULL);
+    if (!table || !older || !current)
+        return -1;
+    older->str = StrNew("stock_startup_hash_purge", NULL);
+    older->type = HTT_EXPORT_SYS_SYM;
+    current->str = StrNew("stock_startup_hash_purge", NULL);
+    current->type = HTT_FUN;
+    HashAdd(older, table);
+    HashAdd(current, table);
+    I64 purged = HashTablePurge(table);
+    Bool kept_current = HashFind("stock_startup_hash_purge", table,
+                                 HTG_ALL, 1) == current;
+    HashTableDel(table);
+    if (purged == 1 && kept_current)
+        return 42;
+    return -1;
+}
+I64 StockStartupInterruptMacroChecks()
+{
+    // KernelC's early startup bridge must define these before Memory.ZC and
+    // other pinned modules use their x86 critical-section spellings.
+    PUSHFD
+    CLI
+    PAUSE
+    POPFD
+    return 42;
+}
+I64 StockStartupStringChecks()
+{
+    if (StrCompare("A", "a") != -32 ||
+        StrICompare("aRm64", "ARM64") != 0 ||
+        StrNCompare("abc", "abd", 2) != 0 ||
+        StrNCompare("abc", "abd", 3) >= 0)
+        return -1;
+    return 42;
+}
+I64 StockStartupHeaderOrderChecks()
+{
+    // CompilerA defines IC_FS/IC_GS before KernelB declares the intrinsics.
+    // Verify stock Fs-> field syntax reaches the live task/compiler context,
+    // and that the Gs intrinsic is available after the same headers.
+    if (!Fs() || stock_startup_cc_live != 0x1f ||
+        StockStartupHashPurgeChecks() != 42 ||
+        StockStartupInterruptMacroChecks() != 42 ||
+        StockStartupStringChecks() != 42)
+        return -1;
+    return 42;
+}

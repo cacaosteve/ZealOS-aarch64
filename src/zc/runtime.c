@@ -1,4 +1,5 @@
 #include "runtime.h"
+#include "../memory_map_compat.h"
 #include "aiwn_except.h"
 #include "aiwn_hash.h"
 #include "aiwn_lexparser.h"
@@ -33,8 +34,25 @@ extern int zc_virtio_net_recv(void *frame, uint32_t cap);
 static void *guest_ext_entries[5];
 static void **guest_ext_table = guest_ext_entries;
 static uint32_t guest_boot_source; /* BOOT_SRC_NULL until a boot handoff arrives. */
+static uint16_t guest_sys_pci_buses;
+static uint32_t guest_sys_pci_services;
 static int64_t guest_boot_timestamp = -1;
 static uint64_t guest_boot_counter;
+/* The ARM64 platform has no x86 CMOS ports. Stock KDate still talks through
+ * ports 0x70/0x71, so the runtime presents those two registers from Limine's
+ * boot timestamp plus the architectural counter. */
+static uint8_t guest_cmos_index;
+static uint8_t guest_cmos_status_b = 0x04; /* Binary values, 24-hour mode. */
+static uint8_t guest_cmos_shadow[16];
+static uint16_t guest_cmos_shadow_valid;
+static int64_t guest_cmos_epoch_adjust;
+static uint16_t guest_mem_e801[2];
+static struct zeal_mem_e820_compat guest_mem_e820[ZEAL_MEM_MAX + 1];
+static uint64_t guest_mem_bios_total;
+static int guest_mem_map_ready;
+/* ARM64 uses the 4 KiB translation granule for its stage-1 page tables. */
+static uint64_t guest_mem_page_size = 4096;
+static uint64_t guest_arm64_translation_state[4];
 void zc_set_boot_time(int64_t timestamp, uint64_t counter) {
     guest_boot_timestamp = timestamp;
     guest_boot_counter = counter;
@@ -44,11 +62,41 @@ void zc_set_boot_media(uint32_t media_type) {
      * offset exists on the EFI path, so the high half remains zero. */
     guest_boot_source = media_type == 0 ? 3 : media_type == 1 ? 4 : media_type == 2 ? 2 : 0;
 }
+
+int zc_set_boot_memory_map(const struct zeal_handoff *handoff) {
+    memset(guest_mem_e801, 0, sizeof(guest_mem_e801));
+    memset(guest_mem_e820, 0, sizeof(guest_mem_e820));
+    guest_mem_bios_total = 0;
+    guest_mem_map_ready = zeal_mem_map_project(
+        handoff, guest_mem_e820,
+        sizeof(guest_mem_e820) / sizeof(guest_mem_e820[0]),
+        guest_mem_e801, &guest_mem_bios_total);
+    return guest_mem_map_ready;
+}
+
+static int64_t host_mem_bios_total(int64_t *args) {
+    (void)args;
+    return guest_mem_map_ready ? (int64_t)guest_mem_bios_total : 0;
+}
+#if defined(__aarch64__)
+static void guest_arm64_capture_translation_state(void) {
+    __asm__ volatile("mrs %0, ttbr0_el1" : "=r"(guest_arm64_translation_state[0]));
+    __asm__ volatile("mrs %0, ttbr1_el1" : "=r"(guest_arm64_translation_state[1]));
+    __asm__ volatile("mrs %0, tcr_el1" : "=r"(guest_arm64_translation_state[2]));
+    __asm__ volatile("mrs %0, mair_el1" : "=r"(guest_arm64_translation_state[3]));
+}
+#else
+static void guest_arm64_capture_translation_state(void) {
+    memset(guest_arm64_translation_state, 0,
+           sizeof(guest_arm64_translation_state));
+}
+#endif
 static uint64_t guest_fb_addr, guest_fb_width, guest_fb_height, guest_fb_pitch;
 static uint64_t guest_fb_bpp;
 struct guest_video_mode { uint16_t width, height; };
 static struct guest_video_mode guest_fb_modes[32];
 static uint64_t guest_text_globals[16];
+static uint64_t guest_palette_restore_fn;
 /* The first graphics slice uses the kernel's compact 8x8 ASCII font as the
  * guest CTextGlobals.font table. Entries are U64 so unchanged ZealOS code can
  * index text.font[character] with its original ABI. */
@@ -198,6 +246,103 @@ static char guest_ctrl_alt_no_shift_descs[26][96];
 static char guest_ctrl_alt_shift_descs[26][96];
 static void *guest_doc_recalc_stub;
 static int gui_terminal_modules_loaded;
+static int stock_startos_probe_trace;
+static unsigned stock_startos_probe_trace_count;
+static unsigned stock_startos_wait_trace_count;
+static unsigned stock_startos_scheduler_trace_count;
+static uint64_t stock_startos_wait_yield_trace_count;
+static unsigned stock_startos_window_trace_count;
+static uint64_t stock_startos_idle_predicate_count;
+static unsigned stock_startos_post_resume_flags_count;
+static int stock_startos_post_resume_trace;
+static unsigned stock_startos_pump_sema_trace_count;
+static unsigned stock_startos_sleep_trace_count;
+static unsigned stock_startos_frame_trace_count;
+static int stock_startos_first_frame_reported;
+static unsigned stock_startos_complete_frame_count;
+static void *stock_startos_probe_sys_task;
+static void stock_startos_probe_prepare(void);
+struct source_context;
+/* Startup source loading begins before KernelB.HH creates the guest CTask.
+ * Keep its stack context discoverable for the later task-binding handoff. */
+static struct source_context *guest_active_source_context;
+void zc_output(const char *s);
+
+static int64_t host_stock_startos_mark(int64_t *a) {
+    if (!stock_startos_probe_trace)
+        return 0;
+    if (a[0] == 381) {
+        stock_startos_complete_frame_count++;
+        if (!stock_startos_first_frame_reported) {
+            zc_output("kernel: stock StartOS first live frame complete\n");
+            stock_startos_first_frame_reported = 1;
+        }
+        if (stock_startos_complete_frame_count == 5)
+            zc_output("kernel: stock StartOS five live frames complete\n");
+    }
+    return 0;
+}
+
+void zc_set_stock_startos_probe_trace(int enabled) {
+    stock_startos_probe_trace = enabled != 0;
+    stock_startos_probe_trace_count = 0;
+    stock_startos_wait_trace_count = 0;
+    stock_startos_scheduler_trace_count = 0;
+    stock_startos_wait_yield_trace_count = 0;
+    stock_startos_window_trace_count = 0;
+    stock_startos_idle_predicate_count = 0;
+    stock_startos_post_resume_flags_count = 0;
+    stock_startos_pump_sema_trace_count = 0;
+    stock_startos_sleep_trace_count = 0;
+    stock_startos_frame_trace_count = 0;
+    stock_startos_first_frame_reported = 0;
+    stock_startos_complete_frame_count = 0;
+    stock_startos_post_resume_trace = 0;
+    if (stock_startos_probe_trace)
+        stock_startos_probe_prepare();
+}
+static void guest_source_exec_trace(CLexer *lex, void *code) {
+    if (!stock_startos_probe_trace || !lex)
+        return;
+    CLexFile *file = lex->file;
+    int trace_make_system = 0;
+    for (CLexFile *frame = file; frame; frame = frame->last) {
+        if (frame->filename && strstr(frame->filename, "MakeSystem.ZC")) {
+            trace_make_system = 1;
+            break;
+        }
+    }
+    if (stock_startos_probe_trace_count >= 1024 && !trace_make_system)
+        return;
+    char breadcrumb[320];
+    snprintf(breadcrumb, sizeof(breadcrumb),
+             "stock-startos: execute-directive %s:%lld token=%lld name=%s\n",
+             file && file->filename ? file->filename : "<unknown>",
+             (long long)(file ? file->ln + 1 : 0), (long long)lex->cur_tok,
+             lex->string);
+    zc_output(breadcrumb);
+    stock_startos_probe_trace_count++;
+    if (trace_make_system && code) {
+        char callsite[512];
+        size_t used = (size_t)snprintf(
+            callsite, sizeof(callsite),
+            "stock-startos: MakeSystem directive JIT code=%p words=",
+            code);
+        const uint32_t *words = (const uint32_t *)code;
+        for (unsigned i = 0; i < 12 && used < sizeof(callsite); i++) {
+            int n = snprintf(callsite + used, sizeof(callsite) - used,
+                             "%s%08x", i ? "," : "", words[i]);
+            if (n < 0 || (size_t)n >= sizeof(callsite) - used)
+                break;
+            used += (size_t)n;
+        }
+        if (used + 2 < sizeof(callsite)) {
+            callsite[used++] = '\n';
+            callsite[used] = '\0';
+        }
+        zc_output(callsite);
+    }
+}
 
 const char *zc_debug_function_for_pc(uintptr_t pc, uintptr_t *offset) {
     CHashTable *table;
@@ -233,6 +378,11 @@ const char *zc_debug_function_for_pc(uintptr_t pc, uintptr_t *offset) {
         *offset = pc - best_pc;
     return best->base.base.str;
 }
+const char *zc_debug_active_source(uint64_t *line) {
+    CLexFile *file = guest_active_compile_lex ? guest_active_compile_lex->file : NULL;
+    if (line) *line = file && file->ln >= 0 ? (uint64_t)file->ln + 1 : 0;
+    return file ? file->filename : NULL;
+}
 static size_t loaded_modules;
 static FILE files[16];
 /* Kernel/KMain.ZC builds this table before KMathB is used. The current
@@ -244,10 +394,10 @@ static double *pow10_I64_host = pow10_values;
 /* Guest CTask storage remains separate from Aiwnios compiler CTask state.
  * Each child compiler table inherits its parent's names, matching pinned
  * Spawn, while these fibers still implement only cooperative scheduling. */
-#define GUEST_APP_TASKS 9 /* root plus eight user-spawned children */
+#define GUEST_APP_TASKS ZC_GUEST_APP_TASKS
 #define GUEST_EXECUTIVE GUEST_APP_TASKS /* reserved CPU-0 job server */
 #define GUEST_SYSTEM (GUEST_APP_TASKS + 1) /* original ServerTaskCont */
-#define GUEST_TASKS (GUEST_APP_TASKS + 2)
+#define GUEST_TASKS ZC_GUEST_TASKS
 #define GUEST_STACK_BYTES (64u * 1024u)
 #define GUEST_STACK_MAX_BYTES (2u * 1024u * 1024u)
 /* Stock ZealOS demos can queue 500 callbacks before their first Yield
@@ -290,7 +440,8 @@ enum guest_entry {
 enum guest_wait {
     GUEST_WAIT_NONE, GUEST_WAIT_BIRTH, GUEST_WAIT_DEATH,
     GUEST_WAIT_IDLE, GUEST_WAIT_MESSAGE, GUEST_WAIT_SERVER, GUEST_WAIT_JOB,
-    GUEST_WAIT_TIMER, GUEST_WAIT_IDLE_TIMEOUT, GUEST_WAIT_MESSAGE_TIMEOUT
+    GUEST_WAIT_TIMER, GUEST_WAIT_IDLE_TIMEOUT, GUEST_WAIT_MESSAGE_TIMEOUT,
+    GUEST_WAIT_KEY
 };
 struct guest_unwind;
 struct guest_exception {
@@ -321,14 +472,22 @@ struct guest_unwind {
 };
 struct source_context {
     struct source_context *previous;
+    struct source_context *global_previous;
     unsigned char *mirror;
+    unsigned char *previous_last_cc;
     unsigned char *option_target;
+    int64_t flags;
+    int interactive;
     int owned;
 };
+static void guest_context_attach_active_lex(CLexer *lex);
+static int64_t host_stream_dir(int64_t *a);
+static int load_inner(const char *path);
+static void guest_bind_stream_dir(void);
 struct user_compiler;
 struct guest_fiber {
     uint64_t words[2048];
-    uint64_t heap_words[256];
+    uint64_t heap_words[256], code_heap_words[256];
     CHeapCtrl heap_owner;
     CTask compiler_task;
     CHeapCtrl compiler_heap, compiler_code_heap;
@@ -381,6 +540,11 @@ static uint64_t guest_task_serial;
 /* The ARM64 runtime's linear data heap is the closest valid counterpart to
  * ZealOS's legacy contiguous heap bounds. */
 static uint64_t guest_mem_heap_base, guest_mem_heap_limit;
+/* KMain's stock pre-StartOS version formatting is supplied by the ARM64
+ * bootstrap. Keep its string available to a direct StartOS compatibility
+ * probe that begins after KernelC declarations but before KGlobals setup. */
+static char guest_stock_startos_version_text[] = "ZealOS ARM64 V2.03.120";
+static char *guest_stock_startos_version = guest_stock_startos_version_text;
 static unsigned guest_job_count;
 static struct guest_job *guest_tracked_jobs[GUEST_JOBS_MAX];
 /* Parsing and code emission share one CPU and cannot switch tasks. Emitted
@@ -486,6 +650,7 @@ static void init_guest_compile_time(void) {
     guest_sys_compile_time.time = (uint32_t)((seconds << 32) / 86400);
 }
 static void *guest_cpu_structs;
+static size_t guest_cpu_struct_size;
 static void *guest_kbd_state;
 static void *guest_autocomplete_state;
 static void *guest_task_being_screen_updated;
@@ -617,7 +782,7 @@ static int64_t guest_answer_off, guest_answer_type_off, guest_answer_time_off;
 static int64_t guest_new_answer_off;
 static int64_t guest_end_cb_off;
 static int64_t guest_input_filter_off, guest_next_filter_off, guest_server_ctrl_off;
-static int64_t guest_heap_sig_off, guest_heap_used_off, guest_heap_task_off;
+static int64_t guest_heap_sig_off, guest_heap_used_off, guest_heap_alloced_off, guest_heap_task_off;
 static int64_t guest_except_ch_off, guest_catch_except_off;
 static int64_t guest_hash_table_off;
 static int64_t guest_cur_dir_off;
@@ -778,9 +943,9 @@ void DoNothing(void) {
          * Resolve the loaded slot back to its hash entry so the guest error
          * tells us which symbol still points at DoNothing. */
         {
-            const uint32_t *call = (const uint32_t *)(return_pc - 32);
+            const uint32_t *call = (const uint32_t *)(return_pc - 64);
             unsigned ldr_index;
-            for (ldr_index = 0; ldr_index < 7; ++ldr_index) {
+            for (ldr_index = 0; ldr_index < 15; ++ldr_index) {
                 uint32_t ldr = call[ldr_index];
                 unsigned base_reg, dest_reg, j, start;
                 uint64_t slot_value = 0;
@@ -934,6 +1099,15 @@ static void sync_guest_heap(CHeapCtrl *owner) {
         struct guest_fiber *f = &guest_fibers[i];
         if (owner == &f->heap_owner && f->state != GUEST_UNUSED) {
             *(int64_t *)((unsigned char *)f->heap_words + guest_heap_used_off) = owner->used_u8s;
+            /* Our shared arenas do not reserve unused blocks to individual
+             * tasks. Their assigned bytes therefore equal their live bytes. */
+            *(int64_t *)((unsigned char *)f->heap_words + guest_heap_alloced_off) = owner->used_u8s;
+            return;
+        }
+        if (f->state != GUEST_UNUSED &&
+            owner == (i ? &f->compiler_code_heap : &code_heap)) {
+            *(int64_t *)((unsigned char *)f->code_heap_words + guest_heap_used_off) = owner->used_u8s;
+            *(int64_t *)((unsigned char *)f->code_heap_words + guest_heap_alloced_off) = owner->used_u8s;
             return;
         }
     }
@@ -1847,6 +2021,10 @@ static int64_t host_source_meta_set(int64_t *a) {
     for (i = 0; i < zc_source_meta_count; i++)
         if (!strcmp(zc_source_meta[i].path, path))
             break;
+    size_t previous_count = zc_source_meta_count;
+    struct zc_source_meta_entry previous;
+    if (i < previous_count)
+        previous = zc_source_meta[i];
     if (i == zc_source_meta_count) {
         if (i >= ZC_SOURCE_META_CAP) return 0;
         memcpy(zc_source_meta[i].path, path, strlen(path) + 1);
@@ -1854,7 +2032,13 @@ static int64_t host_source_meta_set(int64_t *a) {
     }
     zc_source_meta[i].attr = (uint16_t)a[1];
     zc_source_meta[i].datetime = (uint64_t)a[2];
-    return zc_source_meta_save() == 0;
+    if (zc_source_meta_save() == 0)
+        return 1;
+    if (i < previous_count)
+        zc_source_meta[i] = previous;
+    else
+        zc_source_meta_count = previous_count;
+    return 0;
 }
 static int64_t host_source_writable(int64_t *a) {
     char path[134];
@@ -2171,8 +2355,9 @@ static CHeapCtrl *guest_allocation_owner(int64_t selector) {
                   * selector back to the fiber's guest-owned heap. */
                  (void *)(uintptr_t)selector == &f->compiler_heap))
                 return &f->heap_owner;
-            if ((void *)(uintptr_t)selector == &f->compiler_code_heap)
-                return &f->compiler_code_heap;
+            if ((void *)(uintptr_t)selector == &f->compiler_code_heap ||
+                (void *)(uintptr_t)selector == f->code_heap_words)
+                return i ? &f->compiler_code_heap : &code_heap;
         }
         CHeapCtrl *owner = guest_task_record_owner((void *)(uintptr_t)selector);
         if (owner)
@@ -2745,6 +2930,20 @@ static int64_t host_compare(int64_t *a) {
     return memcmp((const void *)(uintptr_t)a[0],
                   (const void *)(uintptr_t)a[1], (size_t)a[2]);
 }
+static int64_t host_str_copy(int64_t *a) {
+    unsigned char *dst = (unsigned char *)(uintptr_t)a[0];
+    const unsigned char *src = (const unsigned char *)(uintptr_t)a[1];
+    if (!dst)
+        return 0;
+    if (!src) {
+        *dst = 0;
+        return 0;
+    }
+    do {
+        *dst++ = *src;
+    } while (*src++);
+    return 0;
+}
 static unsigned char host_ascii_upper(unsigned char c) {
     return c >= 'a' && c <= 'z' ? (unsigned char)(c - ('a' - 'A')) : c;
 }
@@ -2763,6 +2962,52 @@ static int64_t host_str_nicompare(int64_t *a) {
     }
     return 0;
 }
+/* TaskBridge's current ARM64 Caller fallback has no native ZealOS call-stack
+ * metadata and returns NULL. The direct KMain prerequisite probe uses the
+ * same documented value so KDefine can publish define-list metadata without
+ * inventing an address. */
+static int64_t host_stock_probe_caller(int64_t *a) {
+    (void)a;
+    return 0;
+}
+/* The pinned x86 Kernel/StrA.ZC contains an unconditional x86 asm block,
+ * which cannot be compiled by the ARM64 direct-startup probe. Its portable
+ * StrOcc routine is needed by KDate; provide that exact stock behavior as a
+ * probe prerequisite while leaving the pinned source untouched. */
+static int64_t host_stock_probe_str_occ(int64_t *a) {
+    const unsigned char *src = (const unsigned char *)(uintptr_t)a[0];
+    unsigned char ch = (unsigned char)a[1];
+    int64_t count = 0;
+    if (!src)
+        return 0;
+    while (*src)
+        if (*src++ == ch)
+            count++;
+    return count;
+}
+static int64_t host_stock_probe_unsupported_hash_rem_del(int64_t *a) {
+    (void)a;
+    zc_fail("stock StartOS probe reached unimplemented HashRemDel");
+    return 0;
+}
+static int64_t host_stock_probe_lxchg_i64(int64_t *a) {
+    int64_t *address = (int64_t *)(uintptr_t)a[0];
+    if (!address)
+        return 0;
+    return __atomic_exchange_n(address, a[1], __ATOMIC_SEQ_CST);
+}
+static int64_t host_str_icompare(int64_t *a) {
+    const unsigned char *s1 = (const unsigned char *)(uintptr_t)a[0];
+    const unsigned char *s2 = (const unsigned char *)(uintptr_t)a[1];
+    if (!s1) s1 = (const unsigned char *)"";
+    if (!s2) s2 = (const unsigned char *)"";
+    for (;;) {
+        unsigned char c1 = host_ascii_upper(*s1++);
+        unsigned char c2 = host_ascii_upper(*s2++);
+        if (c1 != c2 || !c1)
+            return (int64_t)c1 - (int64_t)c2;
+    }
+}
 static int64_t host_str_imatch(int64_t *a) {
     const unsigned char *needle = (const unsigned char *)(uintptr_t)a[0];
     const unsigned char *haystack = (const unsigned char *)(uintptr_t)a[1];
@@ -2778,6 +3023,37 @@ static int64_t host_str_imatch(int64_t *a) {
         if (!*n) return (int64_t)(uintptr_t)start;
         if (!*start) return 0;
     }
+}
+static int64_t host_str_match(int64_t *a) {
+    const char *needle = (const char *)(uintptr_t)a[0];
+    const char *haystack = (const char *)(uintptr_t)a[1];
+    if (!needle || !haystack)
+        return 0;
+    return (int64_t)(uintptr_t)strstr(haystack, needle);
+}
+static int64_t host_str_compare(int64_t *a) {
+    const unsigned char *s1 = (const unsigned char *)(uintptr_t)a[0];
+    const unsigned char *s2 = (const unsigned char *)(uintptr_t)a[1];
+    if (!s1) s1 = (const unsigned char *)"";
+    if (!s2) s2 = (const unsigned char *)"";
+    while (*s1 && *s1 == *s2) {
+        s1++;
+        s2++;
+    }
+    return (int64_t)*s1 - (int64_t)*s2;
+}
+static int64_t host_str_ncompare(int64_t *a) {
+    const unsigned char *s1 = (const unsigned char *)(uintptr_t)a[0];
+    const unsigned char *s2 = (const unsigned char *)(uintptr_t)a[1];
+    int64_t n = a[2];
+    int64_t i = 0;
+    if (!s1) s1 = (const unsigned char *)"";
+    if (!s2) s2 = (const unsigned char *)"";
+    while (i < n && s1[i] && s1[i] == s2[i])
+        i++;
+    if (i == n)
+        return 0;
+    return (int64_t)s1[i] - (int64_t)s2[i];
 }
 static int64_t host_lex_define_text(int64_t *a) {
     const char *name = (const char *)(uintptr_t)a[0];
@@ -2910,6 +3186,140 @@ static int64_t host_hash_table_del(int64_t *a) {
     if (a[0])
         HashTableDel((CHashTable *)(uintptr_t)a[0]);
     return 0;
+}
+/* Stock KHashB's HashTablePurge removes older exported compiler bindings
+ * after a same-name function/global has taken ownership. Its source wrapper
+ * also emits x86 PUSHFD/CLI/POPFD, so provide the same table operation at the
+ * ARM64 bridge boundary. The current ARM64 task model is cooperative and
+ * single-core; there is no preemption window around this short mutation. */
+static int64_t host_hash_table_purge(int64_t *a) {
+    CHashTable *table = (CHashTable *)(uintptr_t)a[0];
+    int64_t table_bytes, body_bytes, removed = 0;
+    if (!table)
+        return 0;
+    table_bytes = host_managed_allocation_size_ptr((uintptr_t)table);
+    if (table_bytes < (int64_t)sizeof(*table) || table->mask < 0 ||
+        table->mask >= (1 << 20) || !table->body)
+        zc_fail("HashTablePurge received an invalid table");
+    body_bytes = host_managed_allocation_size_ptr((uintptr_t)table->body);
+    if (body_bytes < 0 ||
+        (uint64_t)body_bytes < ((uint64_t)table->mask + 1) * sizeof(*table->body))
+        zc_fail("HashTablePurge received an invalid bucket array");
+    for (int64_t bucket = 0; bucket <= table->mask; bucket++) {
+        for (CHash *entry = table->body[bucket]; entry; entry = entry->next) {
+            if (!(entry->type & (UINT32_C(0x40) | UINT32_C(0x08))))
+                continue;
+            for (CHash *older = entry->next; older; older = older->next) {
+                /* Pinned ZealOS KernelA.HH values: HTT_EXPORT_SYS_SYM=1,
+                 * HTT_GLOBAL_VAR=8, and HTT_FUN=0x40. */
+                if ((older->type & UINT32_C(0x01)) && older->str && entry->str &&
+                    !strcmp(older->str, entry->str)) {
+                    if (HashRemDel(older, table, 1))
+                        removed++;
+                    break;
+                }
+            }
+        }
+    }
+    return removed;
+}
+/* Stock System/Hash uses the compiler's HashEntrySize helper to show the
+ * logical storage size of symbols. The ARM64 compiler uses the AIWNIOS hash
+ * records, so calculate the equivalent size from those records rather than
+ * exposing the self-hosted x86 compiler's private layout. Unsupported entry
+ * kinds retain stock's -1 sentinel. */
+static int host_compiler_hash_contains(CHash *needle) {
+    CHashTable *table = host_active_task_hash_table();
+    uint64_t walked = 0;
+    for (unsigned depth = 0; table && depth < 64; depth++) {
+        int64_t bytes = host_managed_allocation_size_ptr((uintptr_t)table);
+        if (bytes < (int64_t)sizeof(*table) || table->mask < 0 ||
+            table->mask >= (1 << 20) || !table->body ||
+            host_managed_allocation_size_ptr((uintptr_t)table->body) <
+                (int64_t)(((uint64_t)table->mask + 1) * sizeof(*table->body)))
+            return 0;
+        for (int64_t i = 0; i <= table->mask; i++) {
+            CHash *entry = table->body[i];
+            while (entry && walked < (1u << 20)) {
+                if (entry == needle)
+                    return 1;
+                entry = entry->next;
+                walked++;
+            }
+            if (entry)
+                return 0;
+        }
+        table = table->next;
+    }
+    return 0;
+}
+
+static int64_t host_guest_define_size(CHash *entry) {
+    /* ZealOS guest CHashDefineStr uses stock HTT_DEFINE_STR=0x4 and stores
+     * its data member after CHashSrcSym. AIWNIOS CHashDefineStr uses type 1
+     * and a shorter record. Resolve the pinned guest member offset instead
+     * of interpreting one layout as the other. */
+    const int64_t guest_define_type = 0x00004;
+    CHashTable *compiler = host_active_task_hash_table();
+    CHashClass *cls;
+    CMemberLst *member;
+    int64_t bytes;
+    char *data;
+    if (!entry || !(entry->type & guest_define_type) || !compiler)
+        return -1;
+    cls = (CHashClass *)HashFind("CHashDefineStr", compiler, HTT_CLASS, 1);
+    member = cls ? MemberFind("data", cls) : NULL;
+    if (!member || member->off < 0 ||
+        (uint64_t)member->off > SIZE_MAX - sizeof(data))
+        return -1;
+    bytes = host_managed_allocation_size_ptr((uintptr_t)entry);
+    if (bytes < member->off + (int64_t)sizeof(data))
+        return -1;
+    data = *(char **)((unsigned char *)entry + member->off);
+    return data ? host_managed_allocation_size_ptr((uintptr_t)data) : 0;
+}
+
+static int64_t host_hash_entry_size(int64_t *a) {
+    CHash *entry = (CHash *)(uintptr_t)a[0];
+    if (!entry)
+        return -1;
+    if (!host_compiler_hash_contains(entry)) {
+        int64_t guest_size = host_guest_define_size(entry);
+        if (guest_size >= 0)
+            return guest_size;
+        return -1;
+    }
+    if (entry->type & HTT_DEFINE_STR) {
+        CHashDefineStr *define = (CHashDefineStr *)entry;
+        return define->data ? MSize(define->data) : 0;
+    }
+    if (entry->type & HTT_GLBL_VAR) {
+        CHashGlblVar *global = (CHashGlblVar *)entry;
+        return global->var_class ? global->var_class->sz : -1;
+    }
+    if (entry->type & HTT_CLASS)
+        return ((CHashClass *)entry)->sz;
+    if (entry->type & HTT_KEYWORD)
+        return entry->str ? (int64_t)strlen(entry->str) : 0;
+    if (entry->type & HTT_FUN)
+        return -1;
+    return -1;
+}
+static int64_t host_pci_read_u32(int64_t *a) {
+    return zc_pci_config_read32((uint32_t)a[0], (uint32_t)a[1],
+                                (uint32_t)a[2], (uint32_t)a[3]);
+}
+static int64_t host_pci_read_u16(int64_t *a) {
+    uint32_t reg = (uint32_t)a[3];
+    uint32_t value = zc_pci_config_read32((uint32_t)a[0], (uint32_t)a[1],
+                                          (uint32_t)a[2], reg);
+    return (value >> ((reg & 3u) * 8u)) & 0xffffu;
+}
+static int64_t host_pci_read_u8(int64_t *a) {
+    uint32_t reg = (uint32_t)a[3];
+    uint32_t value = zc_pci_config_read32((uint32_t)a[0], (uint32_t)a[1],
+                                          (uint32_t)a[2], reg);
+    return (value >> ((reg & 3u) * 8u)) & 0xffu;
 }
 /* ZealOS and Aiwnios use different CHash type bits. Guest code that searches
  * the active compiler table supplies ZealOS HTT_* masks, while entries in
@@ -3059,7 +3469,32 @@ static int64_t host_hash_single_table_find(int64_t *a) {
     return 0;
 }
 static int64_t host_hash_add(int64_t *a) {
-    HashAdd((CHash *)(uintptr_t)a[0], (CHashTable *)(uintptr_t)a[1]);
+    CHash *entry = (CHash *)(uintptr_t)a[0];
+    CHashTable *table = (CHashTable *)(uintptr_t)a[1];
+    HashAdd(entry, table);
+    /* Stock KDefine inserts task defines with ZealOS type bit 0x4. The
+     * embedded Aiwnios compiler scans this shared table using its own
+     * HTT_DEFINE_STR bit 0x1, so publish a compiler-format mirror when the
+     * stock definition enters the active task table. This is the same
+     * projection used by TaskBridge's DefineLoad/ZcDefineMirror path. */
+    if (entry && table && guest_task_bound && guest_current < GUEST_TASKS &&
+        Fs && (entry->type & 0x00004u)) {
+        CHashTable *compiler_table = host_active_task_hash_table();
+        CHashClass *cls = compiler_table ? (CHashClass *)HashFind(
+            "CHashDefineStr", compiler_table, HTT_CLASS, 1) : NULL;
+        CMemberLst *data_member = cls ? MemberFind("data", cls) : NULL;
+        int64_t bytes = host_managed_allocation_size_ptr((uintptr_t)entry);
+        if (data_member && data_member->off >= 0 &&
+            bytes >= data_member->off + (int64_t)sizeof(char *)) {
+            const char *data = *(char **)((unsigned char *)entry +
+                                          data_member->off);
+            if (entry->str && data) {
+                int64_t args[2] = {(int64_t)(uintptr_t)entry->str,
+                                   (int64_t)(uintptr_t)data};
+                (void)host_define_mirror(args);
+            }
+        }
+    }
     return 0;
 }
 /* FramePtr entries own only their name and the generic entry itself. Match
@@ -3334,9 +3769,19 @@ static int guest_source_direct_framebuffer_active(void) {
     direct = guest_graphics_direct_fb_surface();
     return direct && guest_text_globals[3] == (uint64_t)(uintptr_t)direct;
 }
+static void stock_startos_frame_mark(const char *stage) {
+    if (stock_startos_probe_trace && stock_startos_frame_trace_count++ < 48) {
+        char breadcrumb[160];
+        snprintf(breadcrumb, sizeof(breadcrumb),
+                 "stock-startos: frame[%llu] %s\n",
+                 (unsigned long long)stock_startos_frame_trace_count, stage);
+        zc_output(breadcrumb);
+    }
+}
 static int64_t guest_task_frame_run(void) {
     if (guest_task_frame_active)
         return 0;
+    stock_startos_frame_mark("transaction enter");
     /* The compositor always executes against the root module/task context.
      * A frame may be requested from a child task's Sleep/Refresh path, and
      * cooperative callbacks can return after task identity has changed. Keep
@@ -3355,8 +3800,11 @@ static int64_t guest_task_frame_run(void) {
     if (!surface || !rgba || !guest_winmgr_tick_fun ||
         !guest_winmgr_tick_fun->fun_ptr || guest_winmgr_tick_fun->argc ||
         (guest_winmgr_tick_fun->base.base.type & HTF_EXTERN) ||
-        !zeal_fb_task_frame_begin(surface, rgba, 800, 600))
+        !zeal_fb_task_frame_begin(surface, rgba, 800, 600)) {
+        stock_startos_frame_mark("frame begin unavailable");
         return 0;
+    }
+    stock_startos_frame_mark("frame begin complete");
     set_guest_task(guest_fibers[0].words);
     guest_task_frame_active = 1;
     guest_task_frame_rgba_ready = 0;
@@ -3365,10 +3813,14 @@ static int64_t guest_task_frame_run(void) {
      * cannot leave the previous full-screen window's occlusion cells behind. */
     CHashFun *z_update = (CHashFun *)HashFind(
         "WinZBufUpdate", Fs->hash_table, HTT_FUN, 1);
+    stock_startos_frame_mark("z-buffer update enter");
     if (z_update && z_update->fun_ptr && !z_update->argc &&
         !(z_update->base.base.type & HTF_EXTERN))
         FFI_CALL_TOS_0(z_update->fun_ptr);
+    stock_startos_frame_mark("z-buffer update return");
+    stock_startos_frame_mark("manager tick enter");
     FFI_CALL_TOS_0(guest_winmgr_tick_fun->fun_ptr);
+    stock_startos_frame_mark("manager tick return");
     /* Source frame callbacks must not leak a borrowed or stale task context
      * back into the host compositor. */
     guest_current = 0;
@@ -3412,9 +3864,11 @@ static int64_t guest_task_frame_run(void) {
      * updates when overlapping windows changed beneath one another. */
     present = (CHashFun *)HashFind(
         "BootstrapGrPresent", Fs->hash_table, HTT_FUN, 1);
+    stock_startos_frame_mark("present enter");
     if (present && present->fun_ptr && !present->argc &&
         !(present->base.base.type & HTF_EXTERN))
         FFI_CALL_TOS_0(present->fun_ptr);
+    stock_startos_frame_mark("present return");
     guest_mesh_overlay_sample_index = SIZE_MAX;
     guest_mesh_overlay_present();
     /* The editor is a full-screen top layer. Render after the source
@@ -3429,6 +3883,7 @@ static int64_t guest_task_frame_run(void) {
     else
         guest_mesh_overlay_indexed_frames++;
     presented = zeal_fb_task_frame_end(use_rgba) != 0;
+    stock_startos_frame_mark("transaction end");
     if (guest_mesh_overlay_sample_index != SIZE_MAX &&
         guest_mesh_overlay_sample_index < 800u * 600u && guest_fb_addr &&
         guest_fb_pitch >= 800u * sizeof(uint32_t)) {
@@ -3462,6 +3917,57 @@ static int64_t host_task_frame_run(int64_t *a) {
         set_guest_task(guest_fibers[caller].words);
     }
     return presented;
+}
+static CMemberLst *guest_class_member(CHashClass *cls, const char *name);
+static void host_gr_refresh_frame_rgba(CHashTable *table) {
+    CHashGlblVar *gr_global, *raw_screen, *palette, *indexed_global;
+    int64_t screen_zoom = 1;
+    if (!guest_task_frame_active || !table)
+        return;
+    gr_global = (CHashGlblVar *)HashFind("gr", table, HTT_GLBL_VAR, 1);
+    raw_screen = (CHashGlblVar *)HashFind(
+        "bootstrap_present_raw", table, HTT_GLBL_VAR, 1);
+    palette = (CHashGlblVar *)HashFind("gr_palette", table,
+                                       HTT_GLBL_VAR, 1);
+    if (!raw_screen || !raw_screen->data_addr || !palette ||
+        !palette->data_addr ||
+        host_managed_allocation_size_ptr((uintptr_t)raw_screen->data_addr) <
+            800 * 600 * (int64_t)sizeof(uint32_t) ||
+        host_managed_allocation_size_ptr((uintptr_t)palette->data_addr) <
+            16 * (int64_t)sizeof(uint32_t))
+        return;
+    if (gr_global && gr_global->data_addr && gr_global->var_class &&
+        gr_global->var_class->sz > 0 &&
+        host_managed_allocation_size_ptr((uintptr_t)gr_global->data_addr) >=
+            gr_global->var_class->sz) {
+        CMemberLst *zoom_member = guest_class_member(
+            gr_global->var_class, "screen_zoom");
+        if (zoom_member && zoom_member->off >= 0 &&
+            zoom_member->off <= gr_global->var_class->sz -
+                (int64_t)sizeof(screen_zoom))
+            memcpy(&screen_zoom,
+                   (uint8_t *)gr_global->data_addr + zoom_member->off,
+                   sizeof(screen_zoom));
+    }
+    indexed_global = (CHashGlblVar *)HashFind(
+        screen_zoom == 1 ? "bootstrap_graphics_pixels" :
+                           "bootstrap_zoom_pixels",
+        table, HTT_GLBL_VAR, 1);
+    if (!indexed_global || !indexed_global->data_addr ||
+        host_managed_allocation_size_ptr(
+            (uintptr_t)indexed_global->data_addr) < 800 * 600)
+        return;
+    const uint8_t *indices = indexed_global->data_addr;
+    const uint32_t *colors = palette->data_addr;
+    uint32_t *staged = raw_screen->data_addr;
+    /* Rebuild the staged RGBA plane from the completed indexed CDC using the
+     * active ZealOS palette. This keeps prior partial frames from leaving
+     * stale color values in the host transaction. */
+    for (size_t i = 0; i < 800u * 600u; i++) {
+        uint8_t index = indices[i];
+        if (index < 16)
+            staged[i] = colors[index];
+    }
 }
 static int64_t host_gr_text_update(int64_t *a) {
     CHashTable *table = host_active_task_hash_table();
@@ -3540,6 +4046,7 @@ static int64_t host_gr_screen_update(int64_t *a) {
      * framebuffer alias after the staged update so direct diagnostics and
      * non-frame source calls retain the normal Limine framebuffer contract. */
     if (guest_task_frame_active) {
+        host_gr_refresh_frame_rgba(table);
         guest_task_frame_rgba_ready = 1;
         guest_text_globals[3] = guest_fb_addr;
     }
@@ -3571,8 +4078,9 @@ static int64_t host_gr_update_task_win(int64_t *a) {
             !(terminal_state->base.base.type & HTF_EXTERN) &&
             FFI_CALL_TOS_1(terminal_state->fun_ptr, a[0]) &&
             redraw && redraw->fun_ptr && redraw->argc == 1 &&
-            !(redraw->base.base.type & HTF_EXTERN))
+            !(redraw->base.base.type & HTF_EXTERN)) {
             FFI_CALL_TOS_1(redraw->fun_ptr, a[0]);
+        }
     }
     return 1;
 }
@@ -3587,7 +4095,15 @@ static int64_t host_gr_update_tasks(int64_t *a) {
     if (!update || !update->fun_ptr || update->argc ||
         (update->base.base.type & HTF_EXTERN))
         return 0;
+    if (stock_startos_probe_trace && stock_startos_window_trace_count < 64) {
+        stock_startos_window_trace_count++;
+        zc_output("stock-startos: GrUpdateTasks enter\n");
+    }
     FFI_CALL_TOS_0(update->fun_ptr);
+    if (stock_startos_probe_trace && stock_startos_window_trace_count < 64) {
+        stock_startos_window_trace_count++;
+        zc_output("stock-startos: GrUpdateTasks return\n");
+    }
     return 1;
 }
 static int64_t host_gr_screen_full_update(int64_t *a) {
@@ -3601,7 +4117,17 @@ static int64_t host_gr_screen_full_update(int64_t *a) {
     if (!update || !update->fun_ptr || update->argc ||
         (update->base.base.type & HTF_EXTERN))
         return 0;
+    if (stock_startos_probe_trace && stock_startos_window_trace_count < 64) {
+        stock_startos_window_trace_count++;
+        zc_output("stock-startos: GrUpdateScreen enter\n");
+    }
     FFI_CALL_TOS_0(update->fun_ptr);
+    if (stock_startos_probe_trace && stock_startos_window_trace_count < 64) {
+        stock_startos_window_trace_count++;
+        zc_output("stock-startos: GrUpdateScreen return\n");
+    }
+    if (guest_task_frame_active)
+        host_gr_refresh_frame_rgba(table);
     if (guest_task_frame_active)
         guest_task_frame_rgba_ready = 1;
     return 1;
@@ -4137,7 +4663,12 @@ static int64_t host_fb_screen_height(int64_t *a) {
     return (int64_t)zeal_fb_screen_height();
 }
 static void set_guest_task(void *p) {
-    __asm__ volatile("msr tpidr_el1, %0\n\tisb" : : "r"(p) : "memory");
+    /* Aiwnios' ARM64 IC_FS/IC_GS lowering addresses the current-task base
+     * through X28. Keep it in step with TPIDR_EL1, which the C runtime uses
+     * for host-side Fs() access. The kernel is built with -ffixed-x28, so
+     * this assignment remains live across the C helper return. */
+    __asm__ volatile("mov x28, %0\n\tmsr tpidr_el1, %0\n\tisb"
+                     : : "r"(p) : "memory");
 }
 static int64_t host_fs(int64_t *a) {
     void *p;
@@ -4570,6 +5101,23 @@ static int wait_ready(struct guest_fiber *f) {
         return 1;
     if (f->wait_kind == GUEST_WAIT_TIMER)
         return (int64_t)(counter_now() - f->wait_deadline) >= 0;
+    if (f->wait_kind == GUEST_WAIT_KEY) {
+        /* KeyGet sleeps the focused task until a key message arrives. Keep
+         * the readiness check non-consuming; host_key_scan owns dequeue and
+         * applies the stock key-description filtering rules. */
+        struct guest_fiber *server = f;
+        for (unsigned hops = 0; server && hops < GUEST_TASKS; hops++) {
+            struct guest_job *head = guest_job_head(server);
+            for (struct guest_job *job = head->next; job != head;
+                 job = job->next) {
+                if (job->job_code == GUEST_JOBT_MESSAGE &&
+                    (job->message_code == 2 || job->message_code == 3))
+                    return 1;
+            }
+            server = guest_popup_parent(server);
+        }
+        return 0;
+    }
     if (f->wait_kind == GUEST_WAIT_MESSAGE_TIMEOUT) {
         void *target = *(void **)f->wait_slot;
         struct guest_fiber *server = find_guest_task(target);
@@ -4623,8 +5171,26 @@ static int wait_ready(struct guest_fiber *f) {
         if (filter == f->words || !input || !valid_guest_task(filter))
             return 1;
         unsigned char *ctrl = (unsigned char *)filter + guest_server_ctrl_off;
-        return *(void **)ctrl == ctrl && (*guest_flags(input) & GUEST_IDLE) &&
-               (!f->wait_number || (*guest_flags(input) & GUEST_CMD_LINE_PROMPT));
+        int linked = *(void **)ctrl == ctrl;
+        int idle = !!(*guest_flags(input) & GUEST_IDLE);
+        int prompt = !!(*guest_flags(input) & GUEST_CMD_LINE_PROMPT);
+        int ready = linked && idle && (!f->wait_number || prompt);
+        if (stock_startos_probe_trace) {
+            uint64_t sample = ++stock_startos_idle_predicate_count;
+            if (sample <= 16 || sample % 1000000 == 0) {
+                char breadcrumb[256];
+                snprintf(breadcrumb, sizeof(breadcrumb),
+                         "stock-startos: idle-predicate sample=%llu caller=%u target=%u filter=%u linked=%d idle=%d prompt=%d require_prompt=%lld ready=%d target_flags=%08x input_flags=%08x\n",
+                         (unsigned long long)sample, guest_current,
+                         (unsigned)(find_guest_task(target) - guest_fibers),
+                         (unsigned)(input - guest_fibers), linked, idle,
+                         prompt, (long long)f->wait_number, ready,
+                         *guest_flags(find_guest_task(target)),
+                         *guest_flags(input));
+                zc_output(breadcrumb);
+            }
+        }
+        return ready;
     }
     return valid && *(int64_t *)((unsigned char *)target + guest_number_off) != f->wait_number;
 }
@@ -4762,8 +5328,10 @@ static void init_guest_fiber(unsigned i, void *parent, const char *name) {
      * data side. Preserve the separate code-pool handle so Fs->code_heap
      * allocations are charged to the code arena and reclaimed with this
      * fiber's compiler code heap. */
-    *(void **)(words + guest_code_heap_off) =
-        i ? (void *)&f->compiler_code_heap : (void *)&code_heap;
+    *(void **)(words + guest_code_heap_off) = f->code_heap_words;
+    memcpy((unsigned char *)f->code_heap_words + guest_heap_sig_off, "HcSV", 4);
+    *(void **)((unsigned char *)f->code_heap_words + guest_heap_task_off) = words;
+    sync_guest_heap(i ? &f->compiler_code_heap : &code_heap);
     /* Guest DEFINE/FramePtr tables are separate from the Aiwnios compiler
      * hash. Inherit the parent's definitions just as compiler names do;
      * DolDoc callbacks need the root's ST_DOC_CMDS and related lists.
@@ -4795,6 +5363,8 @@ static void init_guest_fiber(unsigned i, void *parent, const char *name) {
     }
 }
 static void init_guest_context(struct guest_fiber *f) {
+    /* longjmp restores the saved x28 after enter_guest sets guest TLS. */
+    f->context[9] = (uintptr_t)f->words; /* saved x28 (guest Fs) */
     f->context[11] = (uintptr_t)guest_trampoline; /* saved x30 */
     unsigned char *stack = f->large_stack ? f->large_stack : f->stack;
     size_t stack_size = f->large_stack ? f->stack_size : sizeof(f->stack);
@@ -5144,6 +5714,8 @@ static struct guest_fiber *find_guest_task(void *task) {
 static int64_t host_cd(int64_t *a) {
     const char *requested = (const char *)(uintptr_t)a[0];
     char path[134];
+    if (stock_startos_probe_trace)
+        zc_output("stock-startos: entered host Cd\n");
     if (!guest_task_bound)
         return 0;
     if (requested && !*requested)
@@ -5484,7 +6056,7 @@ static int64_t host_fb_shell_text_compose(int64_t *a) {
 static int focused_key_wait_pending(void) {
     struct guest_fiber *focus = find_guest_task(guest_focus_task);
     return key_reader && focus && focus->key_wait_active &&
-           focus->wait_kind == GUEST_WAIT_MESSAGE &&
+           focus->wait_kind == GUEST_WAIT_KEY &&
            !(*guest_flags(focus) & GUEST_SUSPENDED);
 }
 static int valid_guest_task(void *task) {
@@ -5653,6 +6225,36 @@ static int64_t host_task_yield(int64_t *a) {
         poll_guest_keys();
     guest_process_ctrl_alt_break();
     unsigned next = next_guest(me);
+    if (stock_startos_probe_trace &&
+        stock_startos_scheduler_trace_count < 48) {
+        struct guest_fiber *nf = &guest_fibers[next];
+        char breadcrumb[256];
+        snprintf(breadcrumb, sizeof(breadcrumb),
+                 "stock-startos: scheduler yield=%u from=%u state=%u wait=%u flags=%08x jobs=%d source=%d to=%u state=%u wait=%u flags=%08x\n",
+                 ++stock_startos_scheduler_trace_count, me, self->state,
+                 self->wait_kind, *guest_flags(self), self->active_jobs != NULL,
+                 self->source_job_active, next, nf->state, nf->wait_kind,
+                 *guest_flags(nf));
+        zc_output(breadcrumb);
+    }
+    if (stock_startos_probe_trace && self->wait_kind == GUEST_WAIT_IDLE) {
+        uint64_t sample = ++stock_startos_wait_yield_trace_count;
+        if (sample <= 12 || sample % 100000 == 0) {
+            struct guest_fiber *target = find_guest_task(self->wait_target);
+            struct guest_fiber *nf = &guest_fibers[next];
+            char breadcrumb[320];
+            snprintf(breadcrumb, sizeof(breadcrumb),
+                     "stock-startos: idle-wait yield=%llu caller=%u flags=%08x target=%u flags=%08x state=%u started=%u next=%u wait=%u state=%u\n",
+                     (unsigned long long)sample, me,
+                     *guest_flags(self),
+                     target ? (unsigned)(target - guest_fibers) : GUEST_TASKS,
+                     target ? *guest_flags(target) : 0,
+                     target ? target->state : GUEST_DONE,
+                     target ? target->started : 0, next,
+                     nf->wait_kind, nf->state);
+            zc_output(breadcrumb);
+        }
+    }
     if (guest_xcal_yield_trace_budget) {
         struct guest_fiber *nf = &guest_fibers[next];
         fprintf(stderr,
@@ -5663,8 +6265,21 @@ static int64_t host_task_yield(int64_t *a) {
                 nf->wait_kind, nf->state, guest_task_frame_active);
         guest_xcal_yield_trace_budget--;
     }
-    if (next != me && !setjmp(self->context))
-        enter_guest(next);
+    if (next != me) {
+        int resumed = setjmp(self->context);
+        if (!resumed)
+            enter_guest(next);
+        else if (stock_startos_probe_trace &&
+                 stock_startos_scheduler_trace_count < 48) {
+            char breadcrumb[160];
+            if (me == 1)
+                stock_startos_post_resume_trace = 1;
+            snprintf(breadcrumb, sizeof(breadcrumb),
+                     "stock-startos: scheduler resumed fiber=%u return=%d flags=%08x wait=%u\n",
+                     me, resumed, *guest_flags(self), self->wait_kind);
+            zc_output(breadcrumb);
+        }
+    }
     /* Device IRQ actions are queued until their focused cooperative task is
      * current. Never raise Break in the window-manager input poller. */
     if (self->break_pending) {
@@ -5752,8 +6367,36 @@ static int64_t host_task_wait(int64_t *a) {
     if (!valid_guest_task(target))
         return 0;
     struct guest_fiber *self = &guest_fibers[guest_current];
+    struct guest_fiber *target_fiber = find_guest_task(target);
+    unsigned trace_wait = stock_startos_probe_trace &&
+                          stock_startos_wait_trace_count++ < 16;
+    if (trace_wait) {
+        char breadcrumb[256];
+        snprintf(breadcrumb, sizeof(breadcrumb),
+                 "stock-startos: TaskWait enter caller=%u target=%u prompt=%lld caller_flags=%08x target_flags=%08x target_state=%u started=%u yields=%llu\n",
+                 guest_current,
+                 target_fiber ? (unsigned)(target_fiber - guest_fibers) : GUEST_TASKS,
+                 (long long)a[1], *guest_flags(self),
+                 target_fiber ? *guest_flags(target_fiber) : 0,
+                 target_fiber ? target_fiber->state : GUEST_DONE,
+                 target_fiber ? target_fiber->started : 0,
+                 (unsigned long long)stock_startos_wait_yield_trace_count);
+        zc_output(breadcrumb);
+    }
     self->wait_target = target;
     (void)guest_wait(GUEST_WAIT_IDLE, &self->wait_target, !!a[1]);
+    if (trace_wait) {
+        char breadcrumb[256];
+        target_fiber = find_guest_task(target);
+        snprintf(breadcrumb, sizeof(breadcrumb),
+                 "stock-startos: TaskWait returned caller=%u target=%u target_flags=%08x target_state=%u yields=%llu\n",
+                 guest_current,
+                 target_fiber ? (unsigned)(target_fiber - guest_fibers) : GUEST_TASKS,
+                 target_fiber ? *guest_flags(target_fiber) : 0,
+                 target_fiber ? target_fiber->state : GUEST_DONE,
+                 (unsigned long long)stock_startos_wait_yield_trace_count);
+        zc_output(breadcrumb);
+    }
     return 0;
 }
 static int guest_task_idle(void *target, int cmd_line_prompt) {
@@ -6661,19 +7304,27 @@ static int64_t host_key_get(int64_t *a) {
     if (guest_task_exe_active ||
         (guest_job_call_active && guest_current == GUEST_EXECUTIVE))
         zc_fail("KeyGet during compilation or executive callback is unsupported");
+    struct guest_fiber *self = &guest_fibers[guest_current];
+    *guest_flags(self) &= ~GUEST_IDLE;
     int64_t ch = 0, sc = 0;
     int64_t scan[3] = {(int64_t)(uintptr_t)&ch, (int64_t)(uintptr_t)&sc, 0};
-    while (!host_key_scan(scan)) {
-        struct guest_fiber *self = &guest_fibers[guest_current];
-        if (guest_current) {
-            self->wait_target = self->words;
-            self->wait_slot = &self->wait_target;
-            self->wait_kind = GUEST_WAIT_MESSAGE;
+    for (;;) {
+        if (host_key_scan(scan)) {
+            *guest_flags(self) &= ~GUEST_IDLE;
+            break;
         }
+        self->wait_target = self->words;
+        self->wait_slot = &self->wait_target;
+        self->wait_kind = GUEST_WAIT_KEY;
+        /* Stock KeyGet parks the terminal while it waits for input. Publish
+         * TASKf_IDLE so User()->TaskWait can return once the prompt is ready,
+         * then clear it when this task is scheduled to check for a key. */
+        *guest_flags(self) |= GUEST_IDLE;
         self->key_wait_active = 1;
         (void)host_task_yield(NULL);
         self->key_wait_active = 0;
         self->wait_kind = GUEST_WAIT_NONE;
+        *guest_flags(self) &= ~GUEST_IDLE;
         __asm__ volatile("yield");
     }
     if (a[0]) *(int64_t *)(uintptr_t)a[0] = sc;
@@ -7407,11 +8058,88 @@ static int64_t host_bt(int64_t *a) {
 }
 static int64_t host_lbts(int64_t *a) {
     unsigned char mask = (unsigned char)(1u << ((uint64_t)a[1] & 7));
-    return !!(__atomic_fetch_or(bit_byte(a), mask, __ATOMIC_SEQ_CST) & mask);
+    unsigned char *byte = bit_byte(a);
+    int64_t was_set = !!(__atomic_fetch_or(byte, mask, __ATOMIC_SEQ_CST) & mask);
+    if (stock_startos_probe_trace && guest_task_bound && guest_current == 1 &&
+        (uintptr_t)a[0] == (uintptr_t)(guest_sys_semas + 8 * GUEST_SEMA_STRIDE) &&
+        a[1] == 0 && stock_startos_pump_sema_trace_count < 64) {
+        char breadcrumb[128];
+        snprintf(breadcrumb, sizeof(breadcrumb),
+                 "stock-startos: task1 LBts refresh-sema was=%lld now=%u\n",
+                 (long long)was_set, !!(*byte & mask));
+        zc_output(breadcrumb);
+        stock_startos_pump_sema_trace_count++;
+    }
+    if (stock_startos_probe_trace && guest_task_bound && guest_current == 1 &&
+        (uintptr_t)a[0] == (uintptr_t)(guest_sys_semas + 18 * GUEST_SEMA_STRIDE) &&
+        a[1] == 0 && stock_startos_pump_sema_trace_count < 64) {
+        char breadcrumb[160];
+        snprintf(breadcrumb, sizeof(breadcrumb),
+                 "stock-startos: task1 LBts pump-sema was=%lld now=%u\n",
+                 (long long)was_set, !!(*byte & mask));
+        zc_output(breadcrumb);
+        stock_startos_pump_sema_trace_count++;
+    }
+    return was_set;
 }
 static int64_t host_lbtr(int64_t *a) {
     unsigned char mask = (unsigned char)(1u << ((uint64_t)a[1] & 7));
-    return !!(__atomic_fetch_and(bit_byte(a), (unsigned char)~mask, __ATOMIC_SEQ_CST) & mask);
+    unsigned char *byte = bit_byte(a);
+    int64_t was_set = !!(__atomic_fetch_and(byte, (unsigned char)~mask, __ATOMIC_SEQ_CST) & mask);
+    if (stock_startos_probe_trace && guest_task_bound && guest_current == 1 &&
+        (uintptr_t)a[0] == (uintptr_t)(guest_sys_semas + 18 * GUEST_SEMA_STRIDE) &&
+        a[1] == 0 && stock_startos_pump_sema_trace_count < 64) {
+        char breadcrumb[256];
+        double ideal = 0.0, last = 0.0;
+        uintptr_t active_wm = (uintptr_t)host_active_winmgr_globals(NULL);
+        CHashTable *table = Fs ? Fs->hash_table : NULL;
+        snprintf(breadcrumb, sizeof(breadcrumb),
+                 "stock-startos: task1 LBtr pump-sema was=%lld now=%u active-winmgr=%p\n",
+                 (long long)was_set, !!(*byte & mask), (void *)active_wm);
+        zc_output(breadcrumb);
+        if (table && stock_startos_pump_sema_trace_count < 64) {
+            CHashFun *screen = (CHashFun *)HashFind(
+                "GrUpdateScreen", table, HTT_FUN, 1);
+            CHashFun *text_bg = (CHashFun *)HashFind(
+                "GrUpdateTextBG", table, HTT_FUN, 1);
+            snprintf(breadcrumb, sizeof(breadcrumb),
+                     "stock-startos: screen-dispatch screen=%p type=%llx flags=%x argc=%lld text-bg=%p bg-type=%llx\n",
+                     screen ? screen->fun_ptr : NULL,
+                     (unsigned long long)(screen ? screen->base.base.type : 0),
+                     screen ? screen->base.flags : 0,
+                     (long long)(screen ? screen->argc : -1),
+                     text_bg ? text_bg->fun_ptr : NULL,
+                     (unsigned long long)(text_bg ? text_bg->base.base.type : 0));
+            zc_output(breadcrumb);
+            stock_startos_pump_sema_trace_count++;
+        }
+        for (int64_t instance = 1; table && instance <= 8 &&
+             stock_startos_pump_sema_trace_count < 64; instance++) {
+            CHashGlblVar *wm = (CHashGlblVar *)HashFind(
+                "winmgr", table, HTT_GLBL_VAR, instance);
+            if (!wm) break;
+            if (!wm->data_addr || !wm->var_class ||
+                !wm->var_class->base.str ||
+                strcmp(wm->var_class->base.str, "CWinMgrGlobals"))
+                continue;
+            ideal = last = 0.0;
+            (void)guest_load_i64_member(wm->data_addr, wm->var_class,
+                guest_class_member(wm->var_class, "ideal_refresh_tS"),
+                (int64_t *)&ideal);
+            (void)guest_load_i64_member(wm->data_addr, wm->var_class,
+                guest_class_member(wm->var_class, "last_refresh_tS"),
+                (int64_t *)&last);
+            snprintf(breadcrumb, sizeof(breadcrumb),
+                     "stock-startos: winmgr instance=%lld active=%u ideal_us=%lld last_us=%lld\n",
+                     (long long)instance, wm->data_addr == (void *)active_wm,
+                     (long long)(ideal * 1000000.0),
+                     (long long)(last * 1000000.0));
+            zc_output(breadcrumb);
+            stock_startos_pump_sema_trace_count++;
+        }
+        stock_startos_pump_sema_trace_count++;
+    }
+    return was_set;
 }
 static int64_t host_lbtc(int64_t *a) {
     unsigned char mask = (unsigned char)(1u << ((uint64_t)a[1] & 7));
@@ -7483,6 +8211,13 @@ static int64_t host_dist_sqr_i64(int64_t *a) {
 }
 static int64_t host_clamp_i64(int64_t *a) {
     return a[0] < a[1] ? a[1] : a[0] > a[2] ? a[2] : a[0];
+}
+/* ZealOS's x86 LFBFlush raises a semaphore for the VBE image copy worker.
+ * ARM64 scanout writes directly to the mapped Limine framebuffer, so there
+ * is no VBE image cache to flush at this point in boot. */
+static int64_t host_lfb_flush(int64_t *a) {
+    (void)a;
+    return 0;
 }
 static int64_t host_max_i64(int64_t *a) {
     return a[0] > a[1] ? a[0] : a[1];
@@ -7566,6 +8301,14 @@ static int64_t host_rflags_get(int64_t *a) {
     return 2 | ((daif & (1u << 7)) ? 0 : (1u << 9));
 }
 static int64_t host_rflags_set(int64_t *a) {
+    if (stock_startos_probe_trace && stock_startos_post_resume_trace &&
+        stock_startos_post_resume_flags_count++ < 24) {
+        char breadcrumb[128];
+        snprintf(breadcrumb, sizeof(breadcrumb),
+                 "stock-startos: post-resume RFlagsSet flags=%08llx\n",
+                 (unsigned long long)a[0]);
+        zc_output(breadcrumb);
+    }
     if (a[0] & (1u << 9))
         __asm__ volatile("msr daifclr, #2" ::: "memory");
     else
@@ -7606,6 +8349,29 @@ static int64_t host_pass_trace(int64_t *a) {
         cc->saved_pass_trace = a[0];
     cc->pass_trace = a[0];
     return old;
+}
+/* ZealOS exposes compiler options through Option/OptionGet on Fs->last_cc.
+ * During early stock StartOS execution the guest task mirror is not bound yet,
+ * so route those calls to the active native lexer option word instead. Once a
+ * source context exists, port_options already points at that task's mirrored
+ * compiler state and the same implementation preserves the usual behavior. */
+static int64_t host_option(int64_t *a) {
+    if (!guest_active_compile_lex || !guest_active_compile_lex->port_options ||
+        a[0] < 0 || a[0] >= 64)
+        return 0;
+    int64_t *options = guest_active_compile_lex->port_options;
+    uint64_t mask = 1ull << (unsigned)a[0];
+    int64_t old = (*options & (int64_t)mask) != 0;
+    if (a[1]) *options |= (int64_t)mask;
+    else *options &= ~(int64_t)mask;
+    return old;
+}
+static int64_t host_option_get(int64_t *a) {
+    if (!guest_active_compile_lex || !guest_active_compile_lex->port_options ||
+        a[0] < 0 || a[0] >= 64)
+        return 0;
+    return (uint64_t)*guest_active_compile_lex->port_options >>
+           (unsigned)a[0] & 1u;
 }
 extern volatile uint64_t g_arm64_svc_bench_hits;
 static int64_t host_arm64_svc_bench(int64_t *a) {
@@ -7699,20 +8465,216 @@ static int64_t host_time_cal(int64_t *a) {
     guest_counts.jiffies = host_monotonic_ns(NULL) / 1000000;
     return guest_counts.jiffies;
 }
-static int64_t host_fifo_i64_flush(int64_t *a) {
-    /* Pinned CFifoI64 is {buf, mask, in_ptr, out_ptr}. Upstream flushes by
-     * advancing the consumer to the producer; a null FIFO is a valid empty
-     * keyboard state during early bring-up. */
-    int64_t *fifo = (int64_t *)(uintptr_t)a[0];
-    if (fifo)
-        fifo[3] = fifo[2];
+/* Pinned CFifoU8/CFifoI64 are small power-of-two rings. This guest bridge is
+ * still single-CPU, so preserving the local interrupt mask gives the same
+ * producer/consumer exclusion as stock's PUSHFD/CLI critical section. It is
+ * not an SMP lock; per-core FIFO ownership is a prerequisite for SMP. */
+struct guest_fifo_u8 {
+    uint8_t *buf;
+    int64_t mask, in_ptr, out_ptr;
+};
+struct guest_fifo_i64 {
+    int64_t *buf;
+    int64_t mask, in_ptr, out_ptr;
+};
+_Static_assert(sizeof(struct guest_fifo_u8) == 32 &&
+               sizeof(struct guest_fifo_i64) == 32,
+               "pinned CFifo guest layouts");
+
+static uint64_t guest_fifo_critical_enter(void) {
+    uint64_t flags = (uint64_t)host_rflags_get(NULL);
+    int64_t disabled = (int64_t)(flags & ~(UINT64_C(1) << 9));
+    host_rflags_set(&disabled);
+    return flags;
+}
+static void guest_fifo_critical_leave(uint64_t flags) {
+    int64_t restore = (int64_t)flags;
+    host_rflags_set(&restore);
+}
+static int64_t host_fifo_u8_new(int64_t *a) {
+    int64_t size = a[0];
+    void *mem_task = (void *)(uintptr_t)a[1];
+    if (size < 1 || (uint64_t)size > DATA_BYTES ||
+        ((uint64_t)size & ((uint64_t)size - 1)))
+        zc_fail("FifoU8New size must be a positive power of two");
+    CHeapCtrl *owner = mem_task ?
+        guest_allocation_owner((int64_t)(uintptr_t)mem_task) :
+        guest_allocation_owner(0);
+    struct guest_fifo_u8 *fifo = arena_alloc(sizeof(*fifo), owner,
+        (uintptr_t)__builtin_return_address(0));
+    fifo->buf = arena_alloc(size, owner, (uintptr_t)__builtin_return_address(0));
+    fifo->mask = size - 1;
+    fifo->in_ptr = fifo->out_ptr = 0;
+    return (int64_t)(uintptr_t)fifo;
+}
+static int64_t host_fifo_u8_del(int64_t *a) {
+    struct guest_fifo_u8 *fifo = (void *)(uintptr_t)a[0];
+    if (fifo) {
+        __AIWNIOS_Free(fifo->buf);
+        __AIWNIOS_Free(fifo);
+    }
     return 0;
+}
+static int64_t host_fifo_u8_insert(int64_t *a) {
+    struct guest_fifo_u8 *fifo = (void *)(uintptr_t)a[0];
+    if (!fifo) return 0;
+    uint64_t flags = guest_fifo_critical_enter();
+    int64_t next = (fifo->in_ptr + 1) & fifo->mask;
+    if (next == fifo->out_ptr) {
+        guest_fifo_critical_leave(flags);
+        return 0;
+    }
+    fifo->buf[fifo->in_ptr] = (uint8_t)a[1];
+    fifo->in_ptr = next;
+    guest_fifo_critical_leave(flags);
+    return 1;
+}
+static int64_t host_fifo_u8_remove(int64_t *a) {
+    struct guest_fifo_u8 *fifo = (void *)(uintptr_t)a[0];
+    uint8_t *out = (void *)(uintptr_t)a[1];
+    if (!fifo || !out) return 0;
+    uint64_t flags = guest_fifo_critical_enter();
+    if (fifo->in_ptr == fifo->out_ptr) {
+        guest_fifo_critical_leave(flags);
+        return 0;
+    }
+    *out = fifo->buf[fifo->out_ptr];
+    fifo->out_ptr = (fifo->out_ptr + 1) & fifo->mask;
+    guest_fifo_critical_leave(flags);
+    return 1;
+}
+static int64_t host_fifo_u8_peek(int64_t *a) {
+    struct guest_fifo_u8 *fifo = (void *)(uintptr_t)a[0];
+    uint8_t *out = (void *)(uintptr_t)a[1];
+    if (!fifo || !out) return 0;
+    uint64_t flags = guest_fifo_critical_enter();
+    if (fifo->in_ptr == fifo->out_ptr) {
+        guest_fifo_critical_leave(flags);
+        return 0;
+    }
+    *out = fifo->buf[fifo->out_ptr];
+    guest_fifo_critical_leave(flags);
+    return 1;
+}
+static int64_t host_fifo_u8_flush(int64_t *a) {
+    struct guest_fifo_u8 *fifo = (void *)(uintptr_t)a[0];
+    if (fifo) {
+        uint64_t flags = guest_fifo_critical_enter();
+        fifo->out_ptr = fifo->in_ptr;
+        guest_fifo_critical_leave(flags);
+    }
+    return 0;
+}
+static int64_t host_fifo_u8_count(int64_t *a) {
+    struct guest_fifo_u8 *fifo = (void *)(uintptr_t)a[0];
+    if (!fifo) return 0;
+    uint64_t flags = guest_fifo_critical_enter();
+    int64_t count = fifo->out_ptr > fifo->in_ptr
+        ? fifo->mask + 1 - (fifo->out_ptr - fifo->in_ptr)
+        : fifo->in_ptr - fifo->out_ptr;
+    guest_fifo_critical_leave(flags);
+    return count;
+}
+static int64_t host_fifo_i64_new(int64_t *a) {
+    int64_t size = a[0];
+    void *mem_task = (void *)(uintptr_t)a[1];
+    if (size < 1 || (uint64_t)size > DATA_BYTES / sizeof(int64_t) ||
+        ((uint64_t)size & ((uint64_t)size - 1)))
+        zc_fail("FifoI64New size must be a positive power of two");
+    CHeapCtrl *owner = mem_task ?
+        guest_allocation_owner((int64_t)(uintptr_t)mem_task) :
+        guest_allocation_owner(0);
+    struct guest_fifo_i64 *fifo = arena_alloc(sizeof(*fifo), owner,
+        (uintptr_t)__builtin_return_address(0));
+    fifo->buf = arena_alloc(size * (int64_t)sizeof(int64_t), owner,
+        (uintptr_t)__builtin_return_address(0));
+    fifo->mask = size - 1;
+    fifo->in_ptr = fifo->out_ptr = 0;
+    return (int64_t)(uintptr_t)fifo;
+}
+static int64_t host_fifo_i64_del(int64_t *a) {
+    struct guest_fifo_i64 *fifo = (void *)(uintptr_t)a[0];
+    if (fifo) {
+        __AIWNIOS_Free(fifo->buf);
+        __AIWNIOS_Free(fifo);
+    }
+    return 0;
+}
+static int64_t host_fifo_i64_insert(int64_t *a) {
+    struct guest_fifo_i64 *fifo = (void *)(uintptr_t)a[0];
+    if (!fifo) return 0;
+    uint64_t flags = guest_fifo_critical_enter();
+    int64_t next = (fifo->in_ptr + 1) & fifo->mask;
+    if (next == fifo->out_ptr) {
+        guest_fifo_critical_leave(flags);
+        return 0;
+    }
+    fifo->buf[fifo->in_ptr] = a[1];
+    fifo->in_ptr = next;
+    guest_fifo_critical_leave(flags);
+    return 1;
+}
+static int64_t host_fifo_i64_remove(int64_t *a) {
+    struct guest_fifo_i64 *fifo = (void *)(uintptr_t)a[0];
+    int64_t *out = (void *)(uintptr_t)a[1];
+    if (!fifo || !out) return 0;
+    uint64_t flags = guest_fifo_critical_enter();
+    if (fifo->in_ptr == fifo->out_ptr) {
+        guest_fifo_critical_leave(flags);
+        return 0;
+    }
+    *out = fifo->buf[fifo->out_ptr];
+    fifo->out_ptr = (fifo->out_ptr + 1) & fifo->mask;
+    guest_fifo_critical_leave(flags);
+    return 1;
+}
+static int64_t host_fifo_i64_peek(int64_t *a) {
+    struct guest_fifo_i64 *fifo = (void *)(uintptr_t)a[0];
+    int64_t *out = (void *)(uintptr_t)a[1];
+    if (!fifo || !out) return 0;
+    uint64_t flags = guest_fifo_critical_enter();
+    if (fifo->in_ptr == fifo->out_ptr) {
+        guest_fifo_critical_leave(flags);
+        return 0;
+    }
+    *out = fifo->buf[fifo->out_ptr];
+    guest_fifo_critical_leave(flags);
+    return 1;
+}
+static int64_t host_fifo_i64_flush_full(int64_t *a) {
+    struct guest_fifo_i64 *fifo = (void *)(uintptr_t)a[0];
+    if (fifo) {
+        uint64_t flags = guest_fifo_critical_enter();
+        fifo->out_ptr = fifo->in_ptr;
+        guest_fifo_critical_leave(flags);
+    }
+    return 0;
+}
+static int64_t host_fifo_i64_count(int64_t *a) {
+    struct guest_fifo_i64 *fifo = (void *)(uintptr_t)a[0];
+    if (!fifo) return 0;
+    uint64_t flags = guest_fifo_critical_enter();
+    int64_t count = fifo->out_ptr > fifo->in_ptr
+        ? fifo->mask + 1 - (fifo->out_ptr - fifo->in_ptr)
+        : fifo->in_ptr - fifo->out_ptr;
+    guest_fifo_critical_leave(flags);
+    return count;
 }
 static int64_t host_sleep_until(int64_t *a) {
     uint64_t frequency;
     uint64_t milliseconds, seconds, ticks, deadline;
     int64_t now_jiffies = host_monotonic_ns(NULL) / 1000000;
     guest_counts.jiffies = now_jiffies;
+    if (stock_startos_probe_trace && guest_task_bound &&
+        stock_startos_sleep_trace_count < 48) {
+        char breadcrumb[160];
+        snprintf(breadcrumb, sizeof(breadcrumb),
+                 "stock-startos: task%u SleepUntil target=%lld now=%lld delta=%lld\n",
+                 guest_current, (long long)a[0], (long long)now_jiffies,
+                 (long long)(a[0] - now_jiffies));
+        zc_output(breadcrumb);
+        stock_startos_sleep_trace_count++;
+    }
     if (a[0] <= now_jiffies) {
         /* Real ZealOS can preempt a late window-manager refresh. This
          * cooperative scheduler must still offer a task slice when a frame
@@ -8161,14 +9123,153 @@ static int64_t host_mod_u64(int64_t *a) {
     *quotient = dividend / divisor;
     return (int64_t)(dividend % divisor);
 }
-static int64_t host_in_u8_unsupported(int64_t *a) {
-    (void)a;
-    zc_fail("CMOS/port input is unavailable on the AArch64 runtime");
-    return 0;
+static int64_t guest_cmos_days_from_civil(int year, unsigned month,
+                                          unsigned day) {
+    year -= month <= 2;
+    int era = (year >= 0 ? year : year - 399) / 400;
+    unsigned yoe = (unsigned)(year - era * 400);
+    unsigned mp = month > 2 ? month - 3 : month + 9;
+    unsigned doy = (153 * mp + 2) / 5 + day - 1;
+    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return (int64_t)era * 146097 + doe - 719468;
 }
-static int64_t host_out_u8_unsupported(int64_t *a) {
-    (void)a;
-    zc_fail("CMOS/port output is unavailable on the AArch64 runtime");
+static void guest_cmos_civil_from_days(int64_t days, int *year,
+                                       unsigned *month, unsigned *day) {
+    int64_t z = days + 719468;
+    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    unsigned doe = (unsigned)(z - era * 146097);
+    unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    int y = (int)yoe + (int)(era * 400);
+    unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    unsigned mp = (5 * doy + 2) / 153;
+    *day = doy - (153 * mp + 2) / 5 + 1;
+    *month = mp < 10 ? mp + 3 : mp - 9;
+    *year = y + (*month <= 2);
+}
+static uint8_t guest_cmos_decode(uint8_t value) {
+    if (guest_cmos_status_b & 0x04)
+        return value;
+    return (uint8_t)((value >> 4) * 10 + (value & 0x0f));
+}
+static uint8_t guest_cmos_encode(uint8_t value) {
+    if (guest_cmos_status_b & 0x04)
+        return value;
+    return (uint8_t)((value / 10) << 4 | value % 10);
+}
+static int guest_cmos_valid_date(unsigned year, unsigned month, unsigned day) {
+    static const uint8_t month_days[12] =
+        {31,28,31,30,31,30,31,31,30,31,30,31};
+    unsigned limit;
+    if (month < 1 || month > 12)
+        return 0;
+    limit = month_days[month - 1];
+    if (month == 2 && !(year % 4) && ((year % 100) || !(year % 400)))
+        limit++;
+    return day >= 1 && day <= limit;
+}
+static int guest_cmos_current_fields(uint8_t fields[10]) {
+    int64_t ns = host_unix_time_ns(NULL);
+    int64_t seconds = ns / 1000000000LL + guest_cmos_epoch_adjust;
+    int64_t days = seconds / 86400;
+    int64_t day_seconds = seconds % 86400;
+    if (day_seconds < 0) {
+        day_seconds += 86400;
+        days--;
+    }
+    int year;
+    unsigned month, day;
+    guest_cmos_civil_from_days(days, &year, &month, &day);
+    if (year < 2000 || year > 2255)
+        zc_fail("ARM64 CMOS clock year is outside stock's 2000-2255 range");
+    fields[0] = (uint8_t)(day_seconds % 60);
+    fields[2] = (uint8_t)(day_seconds / 60 % 60);
+    fields[4] = (uint8_t)(day_seconds / 3600);
+    fields[6] = (uint8_t)((days + 4) % 7); /* Stock uses Sunday = 0. */
+    fields[7] = (uint8_t)day;
+    fields[8] = (uint8_t)month;
+    fields[9] = (uint8_t)(year - 2000);
+    return 1;
+}
+static int64_t host_in_u8_cmos(int64_t *a) {
+    uint16_t port = (uint16_t)a[0];
+    uint8_t fields[10] = {0};
+    uint8_t reg;
+    if (port != 0x71)
+        zc_fail("ARM64 runtime supports only stock CMOS data port 0x71");
+    reg = guest_cmos_index & 0x7f;
+    switch (reg) {
+    case 0x00: case 0x02: case 0x04: case 0x06:
+    case 0x07: case 0x08: case 0x09:
+        guest_cmos_current_fields(fields);
+        if (guest_cmos_shadow_valid & (1u << reg))
+            return guest_cmos_encode(guest_cmos_shadow[reg]);
+        if (reg == 0x00) return guest_cmos_encode(fields[0]);
+        if (reg == 0x02) return guest_cmos_encode(fields[2]);
+        if (reg == 0x04) return guest_cmos_encode(fields[4]);
+        if (reg == 0x06) return guest_cmos_encode(fields[6]);
+        if (reg == 0x07) return guest_cmos_encode(fields[7]);
+        if (reg == 0x08) return guest_cmos_encode(fields[8]);
+        return guest_cmos_encode(fields[9]);
+    case 0x0a:
+        return 0; /* The synthetic RTC never reports an update in progress. */
+    case 0x0b:
+        return guest_cmos_status_b;
+    default:
+        return 0;
+    }
+}
+static int64_t host_out_u8_cmos(int64_t *a) {
+    uint16_t port = (uint16_t)a[0];
+    uint8_t value = (uint8_t)a[1];
+    uint8_t reg;
+    if (port == 0x70) {
+        guest_cmos_index = value & 0x7f;
+        return 0;
+    }
+    if (port != 0x71)
+        zc_fail("ARM64 runtime supports only stock CMOS ports 0x70/0x71");
+    reg = guest_cmos_index & 0x7f;
+    if (reg == 0x0b) {
+        guest_cmos_status_b = value;
+        return 0;
+    }
+    if (reg == 0x06)
+        return 0; /* Day-of-week is derived from the Gregorian date. */
+    if (reg != 0x00 && reg != 0x02 && reg != 0x04 &&
+        reg != 0x07 && reg != 0x08 && reg != 0x09)
+        return 0;
+    /* Keep a pending register value while a multi-register TimeSet sequence
+     * passes through temporarily invalid combinations such as 2026-02-29.
+     * A valid single-field write commits immediately; a valid final sequence
+     * commits the resulting wall clock and resumes ticking. */
+    uint8_t fields[10] = {0};
+    uint8_t decoded = guest_cmos_decode(value);
+    guest_cmos_shadow[reg] = decoded;
+    guest_cmos_shadow_valid |= (uint16_t)(1u << reg);
+    guest_cmos_current_fields(fields);
+    const uint8_t regs[] = {0x00, 0x02, 0x04, 0x07, 0x08, 0x09};
+    for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+        uint8_t r = regs[i];
+        if (!(guest_cmos_shadow_valid & (1u << r)))
+            continue;
+        if (r == 0x00) fields[0] = guest_cmos_shadow[r];
+        else if (r == 0x02) fields[2] = guest_cmos_shadow[r];
+        else if (r == 0x04) fields[4] = guest_cmos_shadow[r];
+        else if (r == 0x07) fields[7] = guest_cmos_shadow[r];
+        else if (r == 0x08) fields[8] = guest_cmos_shadow[r];
+        else if (r == 0x09) fields[9] = guest_cmos_shadow[r];
+    }
+    unsigned month = fields[8], day = fields[7], hour = fields[4];
+    unsigned minute = fields[2], second = fields[0];
+    unsigned year = 2000u + fields[9];
+    if (guest_cmos_valid_date(year, month, day) &&
+        hour <= 23 && minute <= 59 && second <= 59) {
+        int64_t target = guest_cmos_days_from_civil((int)year, month, day) * 86400 +
+                         hour * 3600 + minute * 60 + second;
+        int64_t now = host_unix_time_ns(NULL) / 1000000000LL;
+        guest_cmos_epoch_adjust = target - now;
+        guest_cmos_shadow_valid = 0;
+    }
     return 0;
 }
 static int64_t host_sign_i64(int64_t *a) {
@@ -8182,6 +9283,19 @@ static int64_t host_abs_f64(int64_t *a) {
 static int64_t host_sqr_f64(int64_t *a) {
     double value = host_f64_from_bits((uint64_t)a[0]);
     return (int64_t)host_f64_to_bits(value * value);
+}
+static int64_t host_pow10_i64(int64_t *a) {
+    int64_t exponent = a[0];
+    double value;
+    uint64_t bits;
+    if (exponent > 308)
+        value = __builtin_inf();
+    else if (exponent < -308)
+        value = 0.0;
+    else
+        value = pow10_values[exponent + 309];
+    memcpy(&bits, &value, sizeof(bits));
+    return (int64_t)bits;
 }
 static int64_t host_to_bool(int64_t *a) {
     /* KernelB declares ToBool as _intern IC_TO_BOOL; bind host until call sites
@@ -8342,7 +9456,8 @@ static void bind_guest_task(void) {
     CHashClass *lf = (CHashClass *)HashFind("CLexFile", Fs->hash_table, HTT_CLASS, 1);
     CHashClass *fun_cls = (CHashClass *)HashFind("CHashFun", Fs->hash_table, HTT_CLASS, 1);
     CHashFun *fun = (CHashFun *)HashFind("Fs", Fs->hash_table, HTT_FUN, 1);
-    if (!cls || !heap || !ctrl || !job || !counts || !cc || !lf || !fun_cls || !fun || !fun->import_name || strcmp(fun->import_name, "IC_FS") ||
+    if (!cls || !heap || !ctrl || !job || !counts || !cc || !lf || !fun_cls || !fun || !fun->import_name ||
+        (strcmp(fun->import_name, "IC_FS") && strcmp(fun->import_name, "0x15")) ||
         fun->argc || fun->return_class != cls + 1 ||
         cls->sz <= 0 || cls->sz > (int64_t)sizeof(guest_fibers[0].words) ||
         heap->sz <= 0 || heap->sz > (int64_t)sizeof(guest_fibers[0].heap_words) ||
@@ -8394,6 +9509,7 @@ static void bind_guest_task(void) {
         !task_field(cls, "last_fun", 8, -1) ||
         !task_field(heap, "hc_signature", 4, 8) ||
         !task_field(heap, "used_u8s", 8, -1) ||
+        !task_field(heap, "alloced_u8s", 8, -1) ||
         !task_field(heap, "mem_task", 8, -1))
         zc_fail("pinned task/heap layout or Fs signature mismatch");
     if (cc->sz < 16 || cc->sz > 4096 || lf->sz < 8 || lf->sz > 256 ||
@@ -8515,6 +9631,7 @@ static void bind_guest_task(void) {
     guest_cur_dir_off = MemberFind("cur_dir", cls)->off;
     guest_heap_sig_off = MemberFind("hc_signature", heap)->off;
     guest_heap_used_off = MemberFind("used_u8s", heap)->off;
+    guest_heap_alloced_off = MemberFind("alloced_u8s", heap)->off;
     guest_heap_task_off = MemberFind("mem_task", heap)->off;
     memset(guest_fibers, 0, sizeof(guest_fibers));
     memset(guest_progresses, 0, sizeof(guest_progresses));
@@ -8638,8 +9755,8 @@ static void bind_guest_task(void) {
     PrsBindCSymbol("Matrix4DTranslationSet", host_mat4_translation_set, 4);
     PrsBindCSymbol("Matrix4DScaleSet", host_mat4_scale_set, 4);
     PrsBindCSymbol("ModU64", host_mod_u64, 2);
-    PrsBindCSymbol("InU8", host_in_u8_unsupported, 1);
-    PrsBindCSymbol("OutU8", host_out_u8_unsupported, 2);
+    PrsBindCSymbol("InU8", host_in_u8_cmos, 1);
+    PrsBindCSymbol("OutU8", host_out_u8_cmos, 2);
     PrsBindCSymbol("SignI64", host_sign_i64, 1);
     PrsBindCSymbol("Abs", host_abs_f64, 1);
     PrsBindCSymbol("D3Add", host_d3_add, 3);
@@ -8666,6 +9783,435 @@ static void bind_guest_task(void) {
     PrsBindCSymbol("SwapI64", host_swap, 2);
     PrsBindCSymbol("ZcGrRopEquU8NoClipping", host_gr_rop_equ_u8_with_font, 4);
     PrsBindCSymbol("sys_semas", guest_sys_semas, 0);
+}
+
+/* KMain publishes sys_task = Fs before starting StartOS. The direct probe
+ * enters from the ARM64 bootstrap, so publish that exact prerequisite in the
+ * probe's compiler namespace without changing ordinary runtime startup. */
+static void stock_startos_probe_prepare(void) {
+    if (!guest_task_bound)
+        return;
+    stock_startos_probe_sys_task = guest_fibers[guest_current].words;
+    PrsBindCSymbol("sys_task", &stock_startos_probe_sys_task, 0);
+    char breadcrumb[160];
+    snprintf(breadcrumb, sizeof(breadcrumb),
+             "stock-startos: KMain prerequisite sys_task=Fs seeded task=%p\n",
+             stock_startos_probe_sys_task);
+    zc_output(breadcrumb);
+}
+
+/* KernelB defines CCPU and CTask::gs. Initialize the CPU-0 view at either
+ * header-loading boundary: the normal module loader or stock StartOS's
+ * nested KernelB.HH include. */
+static void guest_bind_cpu_structs(void) {
+    CHashClass *cpu = (CHashClass *)HashFind("CCPU", Fs->hash_table,
+                                              HTT_CLASS, 1);
+    if (!cpu || cpu->sz <= 0 || cpu->sz > (1 << 20))
+        zc_fail("invalid CCPU layout");
+    CMemberLst *cpu_addr = MemberFind("addr", cpu);
+    CMemberLst *cpu_num = MemberFind("num", cpu);
+    CMemberLst *cpu_exec = MemberFind("executive_task", cpu);
+    if (!task_field(cpu, "addr", 8, 0) ||
+        !task_field(cpu, "num", 8, 8) ||
+        !task_field(cpu, "executive_task", 8, -1) ||
+        !task_field(cpu, "idle_task", 8, -1) ||
+        !cpu_addr || !cpu_num || !cpu_exec)
+        zc_fail("pinned CCPU layout mismatch");
+    if (guest_cpu_struct_size != (size_t)cpu->sz) {
+        free(guest_cpu_structs);
+        guest_cpu_structs = calloc(128, (size_t)cpu->sz);
+        guest_cpu_struct_size = guest_cpu_structs ? (size_t)cpu->sz : 0;
+    } else {
+        memset(guest_cpu_structs, 0, 128 * guest_cpu_struct_size);
+    }
+    if (!guest_cpu_structs)
+        zc_fail("CCPU compatibility storage allocation failed");
+    *(void **)guest_cpu_structs = guest_cpu_structs;
+    *(int64_t *)((unsigned char *)guest_cpu_structs + cpu_num->off) = 0;
+    *(void **)((unsigned char *)guest_cpu_structs + cpu_exec->off) =
+        guest_fibers[0].words;
+    *(void **)((unsigned char *)guest_fibers[0].words + guest_gs_off) =
+        guest_cpu_structs;
+    PrsBindCSymbol("cpu_structs", &guest_cpu_structs, 0);
+    PrsBindCSymbol("ext", &guest_ext_table, 0);
+}
+
+static int execute_source(const char *path, const char *src);
+static int load_source_path(const char *path, int merged, int recover);
+static int64_t host_str_print_join(int64_t *a);
+
+/* KernelB owns the stock framebuffer globals. The incremental desktop loader
+ * binds them after loading that header; a nested StartOS include does not
+ * return through load_source_path, so install the same live values at its
+ * include boundary. */
+static void guest_bind_framebuffer_globals(void) {
+    guest_fb_width = zeal_fb_screen_width();
+    guest_fb_height = zeal_fb_screen_height();
+    guest_fb_pitch = zeal_fb_pitch_bytes();
+    guest_fb_bpp = zeal_fb_bits_per_pixel();
+    guest_fb_addr = zeal_fb_address();
+    guest_text_globals[3] = guest_fb_addr;
+    guest_text_globals[4] = guest_fb_height / 8;
+    guest_text_globals[5] = guest_fb_width / 8;
+    guest_text_globals[8] = (guest_fb_pitch / 4) * guest_fb_height;
+    guest_text_globals[9] = guest_text_globals[8] * sizeof(uint32_t);
+    PrsBindCSymbol("sys_framebuffer_addr", &guest_fb_addr, 0);
+    PrsBindCSymbol("sys_framebuffer_width", &guest_fb_width, 0);
+    PrsBindCSymbol("sys_framebuffer_height", &guest_fb_height, 0);
+    PrsBindCSymbol("sys_framebuffer_pitch", &guest_fb_pitch, 0);
+    PrsBindCSymbol("sys_framebuffer_bpp", &guest_fb_bpp, 0);
+    memset(guest_fb_modes, 0, sizeof(guest_fb_modes));
+    if (guest_fb_width <= UINT16_MAX && guest_fb_height <= UINT16_MAX) {
+        guest_fb_modes[0].width = (uint16_t)guest_fb_width;
+        guest_fb_modes[0].height = (uint16_t)guest_fb_height;
+    }
+    PrsBindCSymbol("sys_framebuffer_list", guest_fb_modes, 0);
+}
+
+/* A boot file such as StartOS.ZC includes KernelB.HH in the middle of its
+ * source stream. Unlike load_source_path("/Kernel/KernelB.HH"), the lexer
+ * does not return through that host loader, so its task ABI setup must run
+ * when the nested header has actually been consumed. */
+static void guest_include_file_end(CLexer *lex, CLexFile *file) {
+    if (!file || !file->last || !file->filename)
+        return;
+    char path[128];
+    if (normal_path(file->filename, path))
+        return;
+    /* The direct StartOS probe begins with raw source frames, before the
+     * compiler's DolDoc reader is in the namespace. Once stock MakeDoc has
+     * initialized the document types and routines, publish the same
+     * DocCompiler reader used by the normal interactive source compiler.
+     * This is probe setup only: it leaves the pinned StartOS and MakeSystem
+     * sources unchanged, and lets later `$IB` records travel as binary lexer
+     * tokens instead of disappearing as presentation markup. */
+    if (stock_startos_probe_trace &&
+        !strcmp(path, "System/DolDoc/MakeDoc.ZC") &&
+        !HashFind("ArmDocIncludeNew", Fs->hash_table, HTT_FUN, 1)) {
+        if (load_source_path("/System/DolDoc/DocCompiler.ZC", 0, 0))
+            zc_fail("stock StartOS probe DocCompiler reader setup failed");
+        zc_output("stock-startos: normal DolDoc source reader installed after MakeDoc\n");
+    }
+    if (!strcmp(path, "Kernel/KernelA.HH")) {
+        /* StartOS includes KernelA in its own source stream, so the normal
+         * module loader's ARM64 memory-map adapters are not run here. */
+        if (!HashFind("MEM_E801", Fs->hash_table, HTT_GLBL_VAR, 1))
+            execute_source("<ARM64 E801 memory compatibility global>",
+                           "extern U16 MEM_E801[2];");
+        if (!HashFind("MEM_E820", Fs->hash_table, HTT_GLBL_VAR, 1))
+            execute_source("<ARM64 E820 memory compatibility global>",
+                           "extern CMemE820 MEM_E820[256];");
+        PrsBindCSymbol("MEM_E801", guest_mem_e801, 0);
+        PrsBindCSymbol("MEM_E820", guest_mem_e820, 0);
+    }
+    if (!strcmp(path, "Kernel/KernelB.HH") && !guest_task_bound) {
+        bind_guest_task();
+        guest_context_attach_active_lex(lex);
+        /* The direct probe starts before the stock KernelB task ABI exists.
+         * KMain's `sys_task = Fs` must be applied after that ABI/global table
+         * is available and before MakeSystem's first statement executes. */
+        if (stock_startos_probe_trace)
+            stock_startos_probe_prepare();
+    }
+    if (!strcmp(path, "Kernel/KernelB.HH")) {
+        guest_bind_cpu_structs();
+        guest_bind_framebuffer_globals();
+        PrsBindCSymbol("sys_boot_src", &guest_boot_source, 0);
+        /* The direct nested-header route must expose the same ARM64 memory
+         * facts as load_source_path's KernelB post-load hook. */
+        PrsBindCSymbol("mem_heap_base", &guest_mem_heap_base, 0);
+        PrsBindCSymbol("mem_heap_limit", &guest_mem_heap_limit, 0);
+        PrsBindCSymbol("mem_page_size", &guest_mem_page_size, 0);
+        if (!HashFind("arm64_ttbr0_el1", Fs->hash_table, HTT_GLBL_VAR, 1))
+            execute_source("<ARM64 translation-state globals>",
+                "extern U64 arm64_ttbr0_el1, arm64_ttbr1_el1, "
+                "arm64_tcr_el1, arm64_mair_el1;");
+        guest_arm64_capture_translation_state();
+        PrsBindCSymbol("arm64_ttbr0_el1", &guest_arm64_translation_state[0], 0);
+        PrsBindCSymbol("arm64_ttbr1_el1", &guest_arm64_translation_state[1], 0);
+        PrsBindCSymbol("arm64_tcr_el1", &guest_arm64_translation_state[2], 0);
+        PrsBindCSymbol("arm64_mair_el1", &guest_arm64_translation_state[3], 0);
+        /* KernelB declares its typed U32 fill primitive as an external
+         * assembly import. The staged desktop loader binds it on its path;
+         * stock StartOS consumes KernelB as a nested include, so publish the
+         * same safe ARM64 implementation at this include boundary. */
+        PrsBindCSymbol("MemCompare", host_compare, 3);
+        PrsBindCSymbol("MemCopy", host_copy, 3);
+        PrsBindCSymbol("MemSet", host_set, 3);
+        PrsBindCSymbol("MemSetI64", host_memset_i64, 3);
+        PrsBindCSymbol("MemSetU16", host_memset_u16, 3);
+        PrsBindCSymbol("MemSetU32", host_memset_u32, 3);
+        PrsBindCSymbol("ClampI64", host_clamp_i64, 3);
+        PrsBindCSymbol("DistSqrI64", host_dist_sqr_i64, 4);
+        PrsBindCSymbol("SwapU16", host_swap_u16, 2);
+    }
+    /* Publish StreamDir before CompilerB.HH declares it. The outer startup
+     * source may expand __DIR__ as soon as that header returns, so waiting
+     * until the CompilerB EOF hook can leave the call site's import stale. */
+    if (!strcmp(path, "Kernel/KernelA.HH"))
+        PrsBindCSymbol("StreamDir", host_stream_dir, 0);
+    if (!strcmp(path, "Kernel/KernelC.HH")) {
+        /* StartOS loads KernelC.HH as a nested include. Rebind declarations
+         * whose export stubs were published before the stock declarations
+         * existed; those stubs otherwise remain null at the first call. */
+        PrsBindCSymbol("Cd", host_cd, 2);
+        PrsBindCSymbol("DirCur", host_dir_cur, 2);
+        PrsBindCSymbol("CtrlAltCBSet", host_ctrl_alt_cb_set, 5);
+        PrsBindCSymbol("LFBFlush", host_lfb_flush, 0);
+        PrsBindCSymbol("HashTableNew", host_hash_table_new, 2);
+        PrsBindCSymbol("HashTableDel", host_hash_table_del, 1);
+        PrsBindCSymbol("HashTablePurge", host_hash_table_purge, 1);
+        PrsBindCSymbol("HashFind", host_hash_find, 4);
+        /* Hash.ZC is compiled by StartOS before the ordinary source-module
+         * loader returns to install its KernelC extern adapters. */
+        PrsBindCSymbol("HashSingleTableFind", host_hash_single_table_find, 4);
+        PrsBindCSymbol("HashAdd", host_hash_add, 2);
+        PrsBindCSymbol("StrNew", host_task_str_new, 2);
+        /* KernelC introduces CTextGlobals after KernelB's framebuffer
+         * contract. Match the incremental loader's early row/column view. */
+        guest_text_globals[4] = guest_fb_height / 8;
+        guest_text_globals[5] = guest_fb_width / 8;
+        init_guest_gr_tables();
+        guest_text_globals[6] = (uint64_t)(uintptr_t)guest_gr_font;
+        guest_text_globals[7] = (uint64_t)(uintptr_t)guest_gr_aux_font;
+        PrsBindCSymbol("text", guest_text_globals, 0);
+        /* KGlobals owns this function-pointer global on stock x86. The
+         * direct ARM64 startup path can encounter its KernelC declaration
+         * before the normal module loader has allocated the backing slot. */
+        PrsBindCSymbol("fp_set_std_palette", &guest_palette_restore_fn, 0);
+        /* KernelC also declares the optional control updater as extern data.
+         * StartOS consumes KernelC as a nested include, so the normal
+         * load_source_path binding hook does not allocate its backing slot.
+         * MakeCtrls later assigns &CtrlsUpdate through this global. */
+        PrsBindCSymbol("fp_update_ctrls", &guest_fp_update_ctrls, 0);
+        /* KernelC is first consumed as a nested include by StartOS, so the
+         * path-based unit loader hook below does not run here. Install its
+         * string extern adapters at this include boundary as well. */
+        PrsBindCSymbol("StrNICompare", host_str_nicompare, 3);
+        PrsBindCSymbol("StrICompare", host_str_icompare, 2);
+        PrsBindCSymbol("StrIMatch", host_str_imatch, 2);
+        PrsBindCSymbol("StrMatch", host_str_match, 2);
+        PrsBindCSymbol("StrCompare", host_str_compare, 2);
+        PrsBindCSymbol("StrNCompare", host_str_ncompare, 3);
+        PrsBindCSymbol("StrCopy", host_str_copy, 2);
+        /* Stock HeapLog calls MHeapCtrl during MakeSystem. KernelC's nested
+         * include bypasses the path-based binding below, so attach the
+         * managed-heap adapter as soon as the declaration is visible. */
+        PrsBindCSymbol("MHeapCtrl", host_mheap_ctrl, 1);
+        /* Match the ordinary KernelC module-loader compatibility binding. */
+        PrsBindCSymbol("MemBIOSTotal", host_mem_bios_total, 0);
+        if (stock_startos_probe_trace)
+            PrsBindCSymbol("sys_os_version_str",
+                           &guest_stock_startos_version, 0);
+            /* KMain allocates and fills this table before StartOS. The
+             * bootstrap compiler binding predates KGlobals and can be
+             * shadowed by its declaration, so restore the initialized table
+             * pointer at the KMain/StartOS boundary. */
+            PrsBindCSymbol("pow10_I64", &pow10_I64_host, 0);
+        PrsBindCSymbol("SoundReset", host_sound_reset, 0);
+        /* KExterns imports throw during the direct StartOS path before the
+         * regular loader reaches its late exception binding below. Refresh
+         * KernelC's nested declaration here so formatter/runtime throws do
+         * not call the stale unresolved import stub. */
+        PrsBindCSymbol("throw", host_guest_throw, 2);
+        PrsBindCSymbol("counts", &guest_counts, 0);
+        /* StartOS consumes GrScreen.ZC before the staged TaskBridge module.
+         * Publish the same isolated task-exception hooks early so unchanged
+         * stock graphics code can compile its try/catch blocks in order. */
+        execute_source("<ARM64 early guest exception bridge>",
+            "extern U8 *ZcTryEnter(); extern U0 ZcTryLeave(); "
+            "extern U0 ZcTryCatchEnd(); extern I64 AIWNIOS_SetJmp(U8 *pad); "
+            "extern U0 ODEsUpdate(CTask *task); "
+            "extern Bool ZcODEsUpdate(CTask *task);");
+        PrsBindCSymbol("ZcTryEnter", host_sys_try, 0);
+        PrsBindCSymbol("ZcTryLeave", host_sys_untry, 0);
+        PrsBindCSymbol("ZcTryCatchEnd", host_end_catch, 0);
+        PrsBindCSymbolNaked("AIWNIOS_SetJmp", zc_setjmp, 1);
+        /* KernelB declares these math entry points before stock MakeSystem
+         * loads Math.ZC. The hosted source bridge already provides the same
+         * ARM64 implementations after TaskBridge, but startup needs them
+         * when compiling Math.ZC itself. */
+        PrsBindCSymbol("Arg", host_arg_f64, 2);
+        PrsBindCSymbol("Ceil", host_ceil, 1);
+        PrsBindCSymbol("Exp", host_exp, 1);
+        PrsBindCSymbol("Floor", host_floor, 1);
+        PrsBindCSymbol("Ln", host_ln, 1);
+        PrsBindCSymbol("Log10", host_log10, 1);
+        PrsBindCSymbol("Round", host_round_f64, 1);
+        PrsBindCSymbol("Sign", host_sign_f64, 1);
+        PrsBindCSymbol("Sqrt", host_sqrt, 1);
+        PrsBindCSymbol("Sin", host_sin_f64, 1);
+        PrsBindCSymbol("Cos", host_cos_f64, 1);
+        PrsBindCSymbol("Sqr", host_sqr_f64, 1);
+        PrsBindCSymbol("Yield", host_task_yield, 0);
+        /* The ARM64 bootstrap's TaskBridge normally contributes these
+         * x86-source compatibility macros. Stock StartOS compiles
+         * System/Memory.ZC before that bridge is loaded, so publish the
+         * same single-core interrupt-state mapping at the kernel header
+         * boundary where later startup modules can use it. */
+        execute_source("<ARM64 startup interrupt macros>",
+            "#define CLI RFlagsSet(RFlagsGet & ~(1 << 9));\n"
+            "#define PUSHFD RFlagsPush();\n"
+            "#define POPFD RFlagsPop();\n"
+            "#define PAUSE ;\n"
+            "extern U0 RFlagsPush();\n"
+            "extern U0 RFlagsPop();");
+        PrsBindCSymbol("RFlagsPush", host_rflags_push, 0);
+        PrsBindCSymbol("RFlagsPop", host_rflags_pop, 0);
+        /* KMain loads Kernel/KDefine.ZC and calls SysDefinesLoad before it
+         * enters StartOS. The direct StartOS probe runs inside a fresh
+         * bootstrap session, so reproduce that pinned prerequisite here,
+         * after the stock task ABI/header is available and before StartOS
+         * resumes its first system modules. */
+        if (stock_startos_probe_trace) {
+            zc_output("stock-startos: loading pinned KMain define-list prerequisite\n");
+            PrsBindCSymbol("Caller", host_stock_probe_caller, 1);
+            PrsBindCSymbol("StrPrintJoin", host_str_print_join, 4);
+            if (execute_source("<ARM64 startup MStrPrint bridge>",
+                    "extern U8 *StrPrintJoin(U8 *dst, U8 *format, I64 argc, I64 *argv);\n"
+                    "U8 *MStrPrint(U8 *format, ...) { return StrPrintJoin(NULL, format, argc, argv); }\n"))
+                zc_fail("stock StartOS probe MStrPrint setup failed");
+            if (load_source_path("/Kernel/KDefine.ZC", 0, 0) ||
+                execute_source("<KMain SysDefinesLoad>", "SysDefinesLoad;"))
+                zc_fail("stock StartOS probe KMain define-list setup failed");
+            zc_output("stock-startos: KMain SysDefinesLoad completed\n");
+            PrsBindCSymbol("HashRemDel",
+                           host_stock_probe_unsupported_hash_rem_del, 3);
+            PrsBindCSymbol("LXchgI64", host_stock_probe_lxchg_i64, 2);
+            if (execute_source("<KMain kernel hash declaration>",
+                    "extern U0 ClassMemberListDel(CHashSrcSym *entry);\n") ||
+                load_source_path("/Kernel/KHashB.ZC", 0, 0))
+                zc_fail("stock StartOS probe KMain hash setup failed");
+            zc_output("stock-startos: pinned KMain KHashB loaded\n");
+            /* KMain's Kernel.PRJ has already compiled these services before
+             * it enters StartOS. Load the pinned implementations so the
+             * direct source probe uses the same pre-StartOS namespace. */
+            if (load_source_path("/Kernel/KExterns.ZC", 0, 0) ||
+                load_source_path("/Kernel/KGlobals.ZC", 0, 0))
+                zc_fail("stock StartOS probe extern/global prerequisites failed");
+            /* The source definition in KGlobals replaces the header
+             * binding. TimeCal and SleepUntil use the native counters. */
+            PrsBindCSymbol("counts", &guest_counts, 0);
+            /* KMain assigns its version strings after KGlobals and before
+             * StartOS loads System/Define.ZC. Re-publish that same value now
+             * that KGlobals has declared the storage; the earlier header
+             * binding only covers the pre-KGlobals namespace. */
+            PrsBindCSymbol("sys_os_version_str",
+                           &guest_stock_startos_version, 0);
+            /* Stock StrA.ZC includes an unconditional x86 asm block. The
+             * direct ARM64 source probe cannot compile that file, so bind its
+             * portable StrOcc service with the same implementation as stock
+             * while retaining the pinned downstream sources unchanged. */
+            PrsBindCSymbol("StrOcc", host_stock_probe_str_occ, 2);
+            /* The standalone direct probe does not run KMain's table
+             * allocation/initialization sequence. Bind stock Pow10I64 to the
+             * initialized ARM64 runtime table before loading its consumers. */
+            PrsBindCSymbol("Pow10I64", host_pow10_i64, 1);
+            if (load_source_path("/Kernel/StrB.ZC", 0, 0) ||
+                load_source_path("/Kernel/KDate.ZC", 0, 0) ||
+                load_source_path("/Kernel/StrPrint.ZC", 0, 0) ||
+                load_source_path("/Kernel/StrScan.ZC", 0, 0))
+                zc_fail("stock StartOS probe extern/string/date prerequisites failed");
+            zc_output("stock-startos: pinned KExterns, KGlobals, StrOcc and Pow10I64 bridges, StrB, KDate, StrPrint, StrScan loaded\n");
+            if (execute_source("<ARM64 stock CMOS clock regression>",
+                    "CDate cmos_test_now=Now();\n"
+                    "CDateStruct cmos_test_parts;\n"
+                    "Date2Struct(&cmos_test_parts,cmos_test_now);\n"
+                    "if (cmos_test_parts.year<2000 || cmos_test_parts.year>2255 || "
+                    "cmos_test_parts.mon<1 || cmos_test_parts.mon>12 || "
+                    "cmos_test_parts.day_of_mon<1 || cmos_test_parts.day_of_mon>31 || "
+                    "cmos_test_parts.hour>23 || cmos_test_parts.min>59 || "
+                    "cmos_test_parts.sec>59) throw(0x434d4f31);\n"
+                    "CDateStruct cmos_test_set;\n"
+                    "MemSet(&cmos_test_set,0,sizeof(CDateStruct));\n"
+                    "cmos_test_set.sec=30; cmos_test_set.min=34; "
+                    "cmos_test_set.hour=12; cmos_test_set.day_of_week=4;\n"
+                    "cmos_test_set.day_of_mon=29; cmos_test_set.mon=2; "
+                    "cmos_test_set.year=24;\n"
+                    "TimeSet(&cmos_test_set);\n"
+                    "CDateStruct cmos_test_after;\n"
+                    "Date2Struct(&cmos_test_after,Now());\n"
+                    "if (cmos_test_after.year!=2024) "
+                    "throw(0x43000000+cmos_test_after.year);\n"
+                    "if (cmos_test_after.mon!=2) "
+                    "throw(0x43100000+cmos_test_after.mon);\n"
+                    "if (cmos_test_after.day_of_mon!=29) "
+                    "throw(0x43200000+cmos_test_after.day_of_mon);\n"
+                    "if (cmos_test_after.hour!=12) "
+                    "throw(0x43300000+cmos_test_after.hour);\n"
+                    "if (cmos_test_after.min!=34) "
+                    "throw(0x43400000+cmos_test_after.min);\n"
+                    "if (cmos_test_after.sec<30 || cmos_test_after.sec>35) "
+                    "throw(0x43500000+cmos_test_after.sec);\n"
+                    "CMOSRegWrite(CMOSR_STATUS_B,0);\n"
+                    "cmos_test_set.sec=0x30; cmos_test_set.min=0x34; "
+                    "cmos_test_set.hour=0x12; cmos_test_set.day_of_week=4;\n"
+                    "cmos_test_set.day_of_mon=0x29; cmos_test_set.mon=0x02; "
+                    "cmos_test_set.year=0x24;\n"
+                    "TimeSet(&cmos_test_set);\n"
+                    "Date2Struct(&cmos_test_after,Now());\n"
+                    "if (cmos_test_after.year!=2024 || cmos_test_after.mon!=2 || "
+                    "cmos_test_after.day_of_mon!=29 || cmos_test_after.hour!=12 || "
+                    "cmos_test_after.min!=34 || cmos_test_after.sec<30 || "
+                    "cmos_test_after.sec>35) throw(0x434d4200);\n"
+                    "CMOSRegWrite(CMOSR_STATUS_B,CMOSF_BINARY);"))
+                zc_fail("stock StartOS probe ARM64 CMOS clock regression failed");
+            zc_output("stock-startos: KDate binary/BCD Now/Date2Struct/TimeSet CMOS regression passed\n");
+            /* Normal desktop startup compiles TaskBridge after KernelC and
+             * before MakeSystem reaches Win/WinMgr. Preserve that platform
+             * prerequisite while exercising the unchanged pinned StartOS
+             * source through its own nested include path. */
+            if (load_source_path("/System/TaskBridge.ZC", 0, 0))
+                zc_fail("stock StartOS probe task bridge load failed");
+            zc_output("stock-startos: ARM64 TaskBridge loaded before MakeSystem\n");
+            /* The source bundle extracts stock ExeCmdLine/UserTaskCont into
+             * System/UserTask.ZC with only compiler entry points redirected
+             * to the ARM64 bridge. MakeSystem executes DolDoc before the
+             * later GUI-shell module list, so publish those stock loops now. */
+            if (load_source_path("/System/UserTask.ZC", 0, 0))
+                zc_fail("stock StartOS probe UserTask source load failed");
+            zc_output("stock-startos: extracted stock UserTask loops loaded before MakeSystem\n");
+            PrsBindCSymbol("Sleep", host_sleep, 1);
+            PrsBindCSymbol("Kill", host_kill, 3);
+            PrsBindCSymbol("Exit", host_task_exit, 0);
+            /* KMain's normal kernel-project load publishes stock Dir before
+             * UserStartUp enumerates Home. Load only that unchanged routine;
+             * DiskDirB as a whole depends on drivers not initialized here. */
+            if (load_source_path("/System/Dir.ZC", 0, 0))
+                zc_fail("stock StartOS probe stock Dir source load failed");
+            zc_output("stock-startos: extracted stock Dir loaded before MakeSystem\n");
+            /* The cold route bypasses the normal terminal loader. Use the
+             * same module order and safe message-queue bindings here. */
+            if (load_source_path("/Kernel/SerialDev/Message.ZC", 0, 0) ||
+                load_source_path("/Kernel/Job.ZC", 0, 0))
+                zc_fail("stock StartOS probe Message/Job source load failed");
+            if (load_source_path("/Kernel/KeyDev.ZC", 0, 0))
+                zc_fail("stock StartOS probe KeyDev load failed");
+            if (execute_source("<KMain KeyDevInit>", "KeyDevInit;"))
+                zc_fail("stock StartOS probe KeyDevInit failed");
+            zc_output("stock-startos: pinned KeyDev loaded before MakeSystem\n");
+            if (load_source_path("/Kernel/KMathB.ZC", 0, 0))
+                zc_fail("stock StartOS probe KMathB source load failed");
+            if (load_source_path("/System/StockPromptDisplay.ZC", 0, 0))
+                zc_fail("stock StartOS probe prompt display load failed");
+        }
+        if (stock_startos_probe_trace) {
+            CHashFun *cd = (CHashFun *)HashFind("Cd", Fs->hash_table,
+                                                HTT_FUN, 1);
+            char breadcrumb[192];
+            snprintf(breadcrumb, sizeof(breadcrumb),
+                     "stock-startos: KernelC Cd=%p argc=%lld type=%llx flags=%x native=%d\n",
+                     cd ? cd->fun_ptr : NULL,
+                     (long long)(cd ? cd->argc : -1),
+                     (unsigned long long)(cd ? cd->base.base.type : 0),
+                     cd ? cd->base.flags : 0,
+                     cd && (cd->base.flags & CLSF_NATIVE_BINDING) != 0);
+            zc_output(breadcrumb);
+        }
+    }
+    if (!strcmp(path, "Compiler/CompilerB.HH")) {
+        guest_bind_stream_dir();
+    }
 }
 
 /* Keep the last compiled function in the calling guest task, as COCCompile
@@ -8713,6 +10259,9 @@ static int64_t host_last_fun(int64_t *a) {
  * to the incompatible upstream compiler structures. */
 static void **user_doc_state(CLexFile *file);
 static void user_doc_include(CLexer *lex, CLexFile *file, int64_t size);
+static void guest_include_file_end(CLexer *lex, CLexFile *file);
+static void guest_context_attach_active_lex(CLexer *lex);
+static int64_t host_stream_dir(int64_t *a);
 static void guest_parser_warning(CLexer *lex, const char *message) {
     char output[STR_LEN + 192];
     snprintf(output, sizeof(output), "WARN:%s:%d:%d %s\n",
@@ -8769,6 +10318,22 @@ static void guest_context_files_clear(unsigned char *cc) {
     }
 }
 static void guest_context_sync(CLexer *lex) {
+    CLexFile *current_file = lex ? lex->file : NULL;
+    int trace_startos_include = stock_startos_probe_trace && current_file &&
+        current_file->filename &&
+        strstr(current_file->filename, "MakeSystem.ZC") != NULL;
+    if (stock_startos_probe_trace &&
+        (stock_startos_probe_trace_count < 1024 || trace_startos_include)) {
+        char breadcrumb[320];
+        snprintf(breadcrumb, sizeof(breadcrumb),
+                 "stock-startos: context-sync %s:%lld token=%lld name=%s\n",
+                 current_file && current_file->filename ? current_file->filename : "<unknown>",
+                 (long long)(current_file ? current_file->ln + 1 : 0),
+                 (long long)(lex ? lex->cur_tok : 0),
+                 lex ? lex->string : "");
+        zc_output(breadcrumb);
+        stock_startos_probe_trace_count++;
+    }
     if (!guest_task_bound || !guest_fibers[guest_current].source_context)
         return;
     unsigned char *cc = guest_fibers[guest_current].source_context->mirror;
@@ -8808,10 +10373,88 @@ static void guest_context_sync(CLexer *lex) {
         *next = mirror;
         next = (unsigned char **)mirror;
     }
+    if (trace_startos_include) {
+        unsigned char *task_words = (unsigned char *)guest_fibers[guest_current].words;
+        unsigned char *last_cc = *(unsigned char **)(task_words + guest_last_cc_off);
+        unsigned char *stack = last_cc ? *(unsigned char **)(last_cc + guest_cc_files_off) : NULL;
+        char breadcrumb[384];
+        snprintf(breadcrumb, sizeof(breadcrumb),
+                 "stock-startos: MakeSystem context task=%p last_cc=%p stack=%p first=%s parent=%s\n",
+                 (void *)task_words, (void *)last_cc, (void *)stack,
+                 stack && *(char **)(stack + guest_lex_name_off) ?
+                     *(char **)(stack + guest_lex_name_off) : "<null>",
+                 stack && *(void **)stack && *(char **)(*(void **)stack + guest_lex_name_off) ?
+                     *(char **)(*(void **)stack + guest_lex_name_off) : "<null>");
+        zc_output(breadcrumb);
+        CHashFun *stream_dir = (CHashFun *)HashFind("StreamDir", Fs->hash_table,
+                                                    HTT_FUN, 1);
+        CHashFun *cd = (CHashFun *)HashFind("Cd", Fs->hash_table, HTT_FUN, 1);
+        snprintf(breadcrumb, sizeof(breadcrumb),
+                 "stock-startos: MakeSystem symbols StreamDir=%p argc=%lld Cd=%p argc=%lld flags=%x native=%d\n",
+                 stream_dir ? stream_dir->fun_ptr : NULL,
+                 (long long)(stream_dir ? stream_dir->argc : -1),
+                 cd ? cd->fun_ptr : NULL,
+                 (long long)(cd ? cd->argc : -1),
+                 cd ? cd->base.flags : 0,
+                 cd && (cd->base.flags & CLSF_NATIVE_BINDING) != 0);
+        zc_output(breadcrumb);
+    }
+}
+/* StartOS.ZC starts executing before KernelB.HH binds the task ABI. When that
+ * nested include finishes, attach the still-active source lexer to the new
+ * task's CCompCtrl mirror so stock StreamDir() can walk its include stack. */
+static void guest_context_attach_active_lex(CLexer *lex) {
+    struct source_context *context = guest_active_source_context;
+    if (!guest_task_bound || !lex || !context || context->mirror ||
+        guest_active_compile_lex != lex)
+        return;
+    if (context->interactive && !context->owned) {
+        /* The boot path is noninteractive. Do not attach a prompt compiler
+         * whose lifetime is managed by the command editor. */
+        return;
+    }
+    struct guest_fiber *f = &guest_fibers[guest_current];
+    context->previous = f->source_context;
+    context->owned = 1;
+    context->mirror = guest_context_new(context->flags);
+    context->previous_last_cc = *(unsigned char **)(
+        (unsigned char *)f->words + guest_last_cc_off);
+    *(unsigned char **)((unsigned char *)f->words + guest_last_cc_off) =
+        context->mirror;
+    f->source_context = context;
+    lex->port_options = (int64_t *)(context->mirror + guest_cc_opts_off);
+    lex->port_cc_flags = (int64_t *)(context->mirror + guest_cc_flags_off);
+    lex->port_sync = guest_context_sync;
+    lex->port_warning = guest_parser_warning;
+    guest_context_sync(lex);
+}
+/* PrsBindCSymbol intentionally preserves an already-compiled guest body. In
+ * the boot environment StreamDir can already exist, but that stock body reads
+ * Fs->last_cc through the x86 compiler-task layout. Replace it with the ARM64
+ * active-lexer bridge so __DIR__ works in startup #exe streams too. */
+static void guest_bind_stream_dir(void) {
+    PrsBindCSymbol("StreamDir", host_stream_dir, 0);
+    if (stock_startos_probe_trace) {
+        CHashFun *fun = (CHashFun *)HashFind("StreamDir", Fs->hash_table,
+                                             HTT_FUN, 1);
+        char breadcrumb[192];
+        snprintf(breadcrumb, sizeof(breadcrumb),
+                 "stock-startos: StreamDir bind entry=%p argc=%lld flags=%x native=%d\n",
+                 fun ? fun->fun_ptr : NULL,
+                 (long long)(fun ? fun->argc : -1),
+                 fun ? fun->base.flags : 0,
+                 fun && (fun->base.flags & CLSF_NATIVE_BINDING) != 0);
+        zc_output(breadcrumb);
+    }
 }
 static void guest_context_enter(struct source_context *context, CLexer *lex,
                                 int interactive, int64_t flags) {
     memset(context, 0, sizeof(*context));
+    context->global_previous = guest_active_source_context;
+    guest_active_source_context = context;
+    context->flags = flags;
+    context->interactive = interactive;
+    context->owned = !interactive;
     if (!guest_task_bound)
         return;
     struct guest_fiber *f = &guest_fibers[guest_current];
@@ -8826,6 +10469,10 @@ static void guest_context_enter(struct source_context *context, CLexer *lex,
         if (tail != head) context->option_target = tail;
     }
     context->mirror = context->owned ? guest_context_new(flags) : guest_prompt_context();
+    context->previous_last_cc = *(unsigned char **)(
+        (unsigned char *)f->words + guest_last_cc_off);
+    *(unsigned char **)((unsigned char *)f->words + guest_last_cc_off) =
+        context->mirror;
     f->source_context = context;
     lex->port_options = (int64_t *)(context->mirror + guest_cc_opts_off);
     lex->port_cc_flags = (int64_t *)(context->mirror + guest_cc_flags_off);
@@ -8834,9 +10481,12 @@ static void guest_context_enter(struct source_context *context, CLexer *lex,
     guest_context_sync(lex);
 }
 static void guest_context_leave(struct source_context *context) {
+    guest_active_source_context = context->global_previous;
     if (!context->mirror)
         return;
     struct guest_fiber *f = &guest_fibers[guest_current];
+    *(unsigned char **)((unsigned char *)f->words + guest_last_cc_off) =
+        context->previous_last_cc;
     if (context->option_target)
         *(int64_t *)(context->option_target + guest_cc_opts_off) =
             *(int64_t *)(context->mirror + guest_cc_opts_off);
@@ -9002,6 +10652,7 @@ struct source_execution {
     char *volatile code;
     int previous_compiling;
     int registered;
+    int64_t early_options;
     CLexer *previous_active_lex;
     CCmpCtrl *previous_active_cc;
 };
@@ -9028,6 +10679,8 @@ static int64_t execute_source_mode(const char *path, const char *src,
                                    int recover, int *error) {
     CLexer *lex = LexerNew((char *)path, (char *)src);
     lex->port_include = user_doc_include;
+    lex->port_file_end = guest_include_file_end;
+    lex->port_exec = guest_source_exec_trace;
     lex->file->is_file = 1;
     char dir[128];
     if (normal_path(path, dir))
@@ -9050,17 +10703,31 @@ static int64_t execute_source_mode(const char *path, const char *src,
         lex->file->port_dir = guest_current_dir;
         lex->port_defer_statement_lex = 1;
     }
+    /* load_source_path is also used by the disposable cold-start probe to
+     * compile real files directly. Once the guest has initialized its
+     * document input hooks, direct file loads must use the same DolDoc stream
+     * adapter as `#include` and the interactive compiler. Otherwise inline
+     * records such as `$IB` are mistaken for display-only markup and vanish
+     * from function arguments. Keep early KMain sources on raw text until the
+     * stock reader is actually present. */
+    if (path[0] == '/' && lex->file && lex->file->text)
+        user_doc_include(lex, lex->file, (int64_t)strlen(lex->file->text));
     CCmpCtrl *cc = CmpCtrlNew(lex);
     cc->flags |= CCF_STRINGS_ON_HEAP;
     CodeCtrlPush(cc);
     struct source_execution execution = {
         .lex = lex, .cc = cc, .previous_compiling = guest_task_exe_active,
         .registered = guest_task_bound, .previous_active_lex = guest_active_compile_lex,
-        .previous_active_cc = guest_active_compile_cc
+        .previous_active_cc = guest_active_compile_cc, .early_options = 0x24
     };
     guest_active_compile_lex = lex;
     guest_active_compile_cc = cc;
     guest_context_enter(&execution.context, lex, !strcmp(path, "<shell>"), guest_flags);
+    /* Before KernelA.HH binds the guest task layout, stock startup still calls
+     * Option immediately. Keep that compiler state on this execution's stack;
+     * it remains alive through the compiled source's execution. */
+    if (!lex->port_options)
+        lex->port_options = &execution.early_options;
     lex->port_fun_complete = guest_function_complete;
     int previous_compiling = guest_task_exe_active;
     int started = 0;
@@ -9085,6 +10752,8 @@ static int64_t execute_source_mode(const char *path, const char *src,
         }
     }
     for (;;) {
+        CLexFile *statement_file = lex->file;
+        int64_t statement_line = statement_file ? statement_file->ln + 1 : 0;
         if (recover) {
             compiler_checkpoint_save();
             if (setjmp(compiler_recovery_guard)) {
@@ -9119,7 +10788,8 @@ static int64_t execute_source_mode(const char *path, const char *src,
             lex->port_lex_pending = 0;
             Lex(lex);
         }
-        if (!PrsStmt(cc)) {
+        int statement_ok = PrsStmt(cc);
+        if (!statement_ok) {
             if (lex->cur_tok) {
                 printf("zc: unconsumed token=%ld at %s:%ld:%ld name=%s\n",
                        (long)lex->cur_tok, lex->file ? lex->file->filename : "<eof>",
@@ -9158,6 +10828,115 @@ static int64_t execute_source_mode(const char *path, const char *src,
         compiler_recovery_active = 0;
         guest_task_exe_active = previous_compiling;
         if (code) {
+            /* The first stock MakeSystem statement executes after a very
+             * large header sequence, which can exhaust the ordinary startup
+             * breadcrumb budget. Keep a small, opt-in callsite dump so a
+             * synchronous fault can be mapped back to the generated JIT
+             * instructions rather than inferred from the nearest symbol. */
+            int trace_make_system = 0;
+            for (CLexFile *frame = lex->file; frame; frame = frame->last) {
+                if (frame->filename && strstr(frame->filename, "MakeSystem.ZC")) {
+                    trace_make_system = 1;
+                    break;
+                }
+            }
+            if (stock_startos_probe_trace && has_statement &&
+                trace_make_system) {
+                char breadcrumb[512];
+                size_t used = (size_t)snprintf(
+                    breadcrumb, sizeof(breadcrumb),
+                    "stock-startos: MakeSystem JIT code=%p line=%lld words=",
+                    (void *)code, (long long)statement_line);
+                const uint32_t *words = (const uint32_t *)(const void *)code;
+                for (unsigned i = 0; i < 12 && used < sizeof(breadcrumb); i++) {
+                    int n = snprintf(breadcrumb + used,
+                                     sizeof(breadcrumb) - used,
+                                     "%s%08x", i ? "," : "", words[i]);
+                    if (n < 0 || (size_t)n >= sizeof(breadcrumb) - used)
+                        break;
+                    used += (size_t)n;
+                }
+                const uint32_t *jit = (const uint32_t *)(const void *)code;
+                uint64_t slot = 0;
+                int slot_valid = 1;
+                for (unsigned i = 3; i <= 5; i++) {
+                    uint32_t insn = jit[i];
+                    uint32_t opcode = insn & 0x7f800000u;
+                    uint32_t expected = i == 3 ? 0x52800000u : 0x72800000u;
+                    if (opcode != expected || (insn & 31u) != 18u) {
+                        slot_valid = 0;
+                        break;
+                    }
+                    unsigned shift = ((insn >> 21) & 3u) * 16u;
+                    uint64_t mask = UINT64_C(0xffff) << shift;
+                    slot = (slot & ~mask) |
+                           ((uint64_t)((insn >> 5) & 0xffffu) << shift);
+                }
+                if (slot_valid && slot >= UINT64_C(0xffff000040000000) &&
+                    slot < UINT64_C(0xffff000080000000)) {
+                    uint64_t *task_reg;
+                    CHashGlblVar *fs_global = (CHashGlblVar *)HashFind(
+                        "Fs", Fs->hash_table, HTT_GLBL_VAR, 1);
+                    const char *slot_symbol = "<unmatched>";
+                    const char *slot_kind = "unknown";
+                    for (CHashTable *table = Fs->hash_table; table;
+                         table = table->next) {
+                        if (!table->body || table->mask < 0 ||
+                            table->mask > (1 << 20))
+                            continue;
+                        for (int64_t bucket = 0; bucket <= table->mask; bucket++) {
+                            for (CHash *entry = table->body[bucket]; entry;
+                                 entry = entry->next) {
+                                if ((entry->type & HTT_GLBL_VAR) &&
+                                    &((CHashGlblVar *)entry)->data_addr ==
+                                        (void *)(uintptr_t)slot) {
+                                    slot_symbol = entry->str;
+                                    slot_kind = "global-data-slot";
+                                    goto found_slot_symbol;
+                                }
+                                if ((entry->type & HTT_FUN) &&
+                                    &((CHashFun *)entry)->fun_ptr ==
+                                        (void *)(uintptr_t)slot) {
+                                    slot_symbol = entry->str;
+                                    slot_kind = "function-pointer";
+                                    goto found_slot_symbol;
+                                }
+                            }
+                        }
+                    }
+found_slot_symbol:
+                    __asm__ volatile("mrs %0, tpidr_el1" : "=r"(task_reg));
+                    int n = snprintf(
+                        breadcrumb + used, sizeof(breadcrumb) - used,
+                        " slot=%p slot_symbol=%s slot_kind=%s slot_value=%p c_Fs=%p c_Fs_value=%p task_reg=%p Fs_global=%p Fs_data=%p",
+                        (void *)(uintptr_t)slot,
+                        slot_symbol,
+                        slot_kind,
+                        (void *)(uintptr_t)*(volatile uint64_t *)(uintptr_t)slot,
+                        (void *)&Fs, (void *)Fs, (void *)task_reg,
+                        (void *)fs_global,
+                        fs_global ? fs_global->data_addr : NULL);
+                    if (n > 0 && (size_t)n < sizeof(breadcrumb) - used)
+                        used += (size_t)n;
+                }
+                if (used + 2 < sizeof(breadcrumb)) {
+                    breadcrumb[used++] = '\n';
+                    breadcrumb[used] = '\0';
+                }
+                zc_output(breadcrumb);
+            }
+            if (stock_startos_probe_trace && has_statement &&
+                stock_startos_probe_trace_count < 512) {
+                char breadcrumb[320];
+                snprintf(breadcrumb, sizeof(breadcrumb),
+                         "stock-startos: execute %s:%lld token=%lld name=%s\n",
+                         statement_file && statement_file->filename ?
+                             statement_file->filename : "<unknown>",
+                         (long long)statement_line, (long long)lex->cur_tok,
+                         lex->string);
+                zc_output(breadcrumb);
+                stock_startos_probe_trace_count++;
+            }
             if (lex->port_sync)
                 lex->port_sync(lex);
             uint64_t start = record_answer ? counter_now() : 0;
@@ -9907,9 +11686,9 @@ static int64_t host_stream_print(int64_t *a) {
                 break;
             }
         }
-    } else {
-        lex = guest_active_compile_lex;
     }
+    if (!lex)
+        lex = guest_active_compile_lex;
     if (!lex || !lex->port_exe_stream) {
         zc_output("Err: No exe{} block\n");
         return 0;
@@ -9932,6 +11711,35 @@ static int64_t host_stream_print(int64_t *a) {
     stream->text = next;
     stream->length = (int64_t)(old + n);
     return 0;
+}
+/* Stock Compiler/CMisc.ZC implements StreamDir by emitting DirFile() for the
+ * active include. The ARM64 early compiler environment only declared the
+ * symbol, leaving its startup pointer at DoNothing. Emit the active lexer's
+ * source directory directly so stock __DIR__ macros work during boot too. */
+static int64_t host_stream_dir(int64_t *a) {
+    (void)a;
+    if (stock_startos_probe_trace)
+        zc_output("stock-startos: entered host StreamDir\n");
+    CLexer *lex = NULL;
+    if (guest_task_bound) {
+        for (struct guest_unwind *scope = guest_fibers[guest_current].unwind;
+             scope; scope = scope->previous) {
+            if (scope->cleanup == source_execution_cleanup) {
+                lex = ((struct source_execution *)scope)->lex;
+                break;
+            }
+        }
+    } else {
+        lex = guest_active_compile_lex;
+    }
+    if (!lex || !lex->file || !lex->file->dir || !lex->port_exe_stream) {
+        zc_output("Err: StreamDir requires an active source include\n");
+        return 0;
+    }
+    int64_t values[1] = {(int64_t)(uintptr_t)lex->file->dir};
+    int64_t call[3] = {(int64_t)(uintptr_t)"\"%s\"", 1,
+                       (int64_t)(uintptr_t)values};
+    return host_stream_print(call);
 }
 static int64_t host_print(int64_t *a) {
     const char *format = (const char *)(uintptr_t)a[0];
@@ -9999,7 +11807,6 @@ static int execute_source(const char *path, const char *src) {
     (void)execute_source_mode(path, src, 0, 0, NULL, 0, 0, 0, NULL);
     return 0;
 }
-static int load_inner(const char *path);
 struct source_load_scope {
     struct guest_unwind unwind;
     char *source;
@@ -10057,6 +11864,32 @@ static int load_source_path(const char *path, int merged, int recover) {
         PrsBindCSymbol("ZcFocusTrace", host_focus_trace, 3);
     }
     if (!strcmp(path, "/System/TaskBridge.ZC")) {
+        execute_source("<stock StartOS source marker>",
+                       "extern U0 ZcStockStartOSMark(I64 marker);");
+        PrsBindCSymbol("ZcStockStartOSMark", host_stock_startos_mark, 1);
+        /* DefineLoad can call this bridge while TaskBridge itself is being
+         * compiled. Publish the extern and its implementation before parsing
+         * the file; the later KernelB rebind remains useful for nested loads. */
+        execute_source("<TaskBridge mirror define bridge>",
+                       "extern U0 ZcDefineMirror(U8 *name, U8 *value);");
+        PrsBindCSymbol("ZcDefineMirror", host_define_mirror, 2);
+        /* Make the KernelC FIFO ABI available before MakeSystem compiles
+         * CallerRep and GodExterns. The ordinary KernelC.HH hook runs in the
+         * full module loader, after this direct stock-startup path needs it. */
+        PrsBindCSymbol("FifoU8New", host_fifo_u8_new, 2);
+        PrsBindCSymbol("FifoU8Del", host_fifo_u8_del, 1);
+        PrsBindCSymbol("FifoU8Insert", host_fifo_u8_insert, 2);
+        PrsBindCSymbol("FifoU8Remove", host_fifo_u8_remove, 2);
+        PrsBindCSymbol("FifoU8Peek", host_fifo_u8_peek, 2);
+        PrsBindCSymbol("FifoU8Flush", host_fifo_u8_flush, 1);
+        PrsBindCSymbol("FifoU8Count", host_fifo_u8_count, 1);
+        PrsBindCSymbol("FifoI64New", host_fifo_i64_new, 2);
+        PrsBindCSymbol("FifoI64Del", host_fifo_i64_del, 1);
+        PrsBindCSymbol("FifoI64Ins", host_fifo_i64_insert, 2);
+        PrsBindCSymbol("FifoI64Remove", host_fifo_i64_remove, 2);
+        PrsBindCSymbol("FifoI64Peek", host_fifo_i64_peek, 2);
+        PrsBindCSymbol("FifoI64Flush", host_fifo_i64_flush_full, 1);
+        PrsBindCSymbol("FifoI64Count", host_fifo_i64_count, 1);
         execute_source("<window focus trace bridge>",
             "extern U0 ZcFocusTrace(U8 *site, CTask *old_focus, "
             "CTask *new_focus);");
@@ -10065,6 +11898,40 @@ static int load_source_path(const char *path, int merged, int recover) {
                        "extern U0 ZcGuestBreakUnlocked(CTask *task);");
         PrsBindCSymbol("ZcGuestBreakUnlocked", host_guest_break_unlocked, 1);
         PrsBindCSymbol("ZcSystemTask", host_system_task, 0);
+        /* TaskBridge bodies call these services before the normal module
+         * loader reaches its post-load bindings. Declare and bind the task
+         * and screen adapters first so their compiled callsites are live. */
+        execute_source("<early TaskBridge task and screen services>",
+            "extern Bool TaskValidate(CTask *task);"
+            "extern U0 TaskWait(CTask *task, Bool cmd_line_prompt);"
+            "extern Bool ZcTaskWaitTimeout(CTask *task, I64 timeout_ms, "
+            "Bool cmd_line_prompt);"
+            "extern I64 ZcTabletSample();"
+            "extern Bool ZcGrUpdateTaskWin(CTask *task);"
+            "extern Bool ZcGrUpdateTaskODEs(CTask *task);"
+            "extern Bool ZcODEsUpdate(CTask *task);"
+            "extern U0 ZcGrUpdateTasks();"
+            "extern U0 ZcGrScreenUpdate();"
+            "extern U0 ZcGrScreenFullUpdate();"
+            "extern I64 KbdMessagesQueue();"
+            "extern CJob *TaskMessage(CTask *server, CTask *master, "
+            "I64 message_code, I64 arg1, I64 arg2, I64 arg3);"
+            "extern U8 *ZcLexDefineText(U8 *name);"
+            "extern U0 ZcXCaliberFrameTrace(I64 stage, CTask *task);");
+        PrsBindCSymbol("TaskValidate", host_task_validate, 1);
+        PrsBindCSymbol("TaskWait", host_task_wait, 2);
+        PrsBindCSymbol("ZcTaskWaitTimeout", host_task_wait_timeout, 3);
+        PrsBindCSymbol("ZcTabletSample", host_zc_tablet_sample, 0);
+        PrsBindCSymbol("ZcGrUpdateTaskWin", host_gr_update_task_win, 1);
+        PrsBindCSymbol("ZcGrUpdateTaskODEs", host_gr_update_task_odes, 1);
+        PrsBindCSymbol("ZcODEsUpdate", host_ode_update_task, 1);
+        PrsBindCSymbol("ZcGrUpdateTasks", host_gr_update_tasks, 0);
+        PrsBindCSymbol("ZcGrScreenUpdate", host_gr_screen_update, 0);
+        PrsBindCSymbol("ZcGrScreenFullUpdate", host_gr_screen_full_update, 0);
+        PrsBindCSymbol("KbdMessagesQueue", host_kbd_messages_queue, 0);
+        PrsBindCSymbol("TaskMessage", host_task_message, 6);
+        PrsBindCSymbol("ZcLexDefineText", host_lex_define_text, 1);
+        PrsBindCSymbol("ZcXCaliberFrameTrace", host_xcaliber_frame_trace, 2);
         /* KDebug's CheckPtr is used by the stock ClassRep/DocForm sources.
          * The ARM64 hosted runtime validates live managed data/code blocks. */
         PrsBindCSymbol("CheckPtr", host_check_ptr, 1);
@@ -10096,10 +11963,48 @@ static int load_source_path(const char *path, int merged, int recover) {
     }
     int compile_error = 0;
     (void)execute_source_mode(path, src, 0, 0, NULL, 0, 0, recover, &compile_error);
+    if (!strcmp(path, "/Compiler/CompilerB.HH"))
+        guest_bind_stream_dir();
     if (compile_error) {
         if (registered) guest_unwind_leave(&load.unwind);
         else free(src);
         return -1;
+    }
+    if (!strcmp(path, "/Kernel/KernelA.HH")) {
+        /* The x86 startup exports these assembly labels.  ARM64 has the
+         * equivalent Limine map, projected once by zc_set_boot_memory_map().
+         * Declare the stock names only after KernelA defines CMemE820. */
+        if (!HashFind("MEM_E801", Fs->hash_table, HTT_GLBL_VAR, 1))
+            execute_source("<ARM64 E801 memory compatibility global>",
+                           "extern U16 MEM_E801[2];");
+        if (!HashFind("MEM_E820", Fs->hash_table, HTT_GLBL_VAR, 1))
+            execute_source("<ARM64 E820 memory compatibility global>",
+                           "extern CMemE820 MEM_E820[256];");
+        PrsBindCSymbol("MEM_E801", guest_mem_e801, 0);
+        PrsBindCSymbol("MEM_E820", guest_mem_e820, 0);
+    }
+    if (!strcmp(path, "/Kernel/KernelC.HH"))
+        /* The stock implementation lives in x86 Kernel/Memory sources; the
+         * projection reports usable bytes from the current Limine map. */
+        PrsBindCSymbol("MemBIOSTotal", host_mem_bios_total, 0);
+    if (!strcmp(path, "/Kernel/KernelB.HH"))
+        /* KernelB declares the stock page-granule symbol as external data.
+         * ARM64 uses 4 KiB pages, so make the same name available to the
+         * unchanged memory and DevInfo sources. */
+        PrsBindCSymbol("mem_page_size", &guest_mem_page_size, 0);
+    if (!strcmp(path, "/Kernel/KernelB.HH")) {
+        /* Snapshot the live translation configuration into ordinary
+         * source-visible globals. This follows the same working binding
+         * path as mem_page_size without inventing x86 page-table values. */
+        if (!HashFind("arm64_ttbr0_el1", Fs->hash_table, HTT_GLBL_VAR, 1))
+            execute_source("<ARM64 translation-state globals>",
+                "extern U64 arm64_ttbr0_el1, arm64_ttbr1_el1, "
+                "arm64_tcr_el1, arm64_mair_el1;");
+        guest_arm64_capture_translation_state();
+        PrsBindCSymbol("arm64_ttbr0_el1", &guest_arm64_translation_state[0], 0);
+        PrsBindCSymbol("arm64_ttbr1_el1", &guest_arm64_translation_state[1], 0);
+        PrsBindCSymbol("arm64_tcr_el1", &guest_arm64_translation_state[2], 0);
+        PrsBindCSymbol("arm64_mair_el1", &guest_arm64_translation_state[3], 0);
     }
     /* KernelB declares CallExtStr with the legacy _CALLEXTSTR varargs
      * convention. On AArch64 the native call trampoline accepts an argument
@@ -10130,6 +12035,34 @@ static int load_source_path(const char *path, int merged, int recover) {
         PrsBindCSymbol("FlushMessages", host_flush_messages, 1);
         PrsBindCSymbol("KeyScan", host_key_scan, 3);
         PrsBindCSymbol("KeyGet", host_key_get, 3);
+        /* CharScan is defined in Message.ZC after the source implementation
+         * of MessageScan. Direct source calls retain that implementation's
+         * address even after the global MessageScan symbol is rebound above.
+         * Give CharScan unique extern names bound to the safe host queue
+         * readers, then recompile its stock down-then-up contract against
+         * those names so keyboard prompts observe live key events. */
+        execute_source("<ARM64 safe MessageScan declarations>",
+            "extern I64 ZcSafeMessageScan(I64 *_arg1, I64 *_arg2, "
+            "I64 mask, CTask *task); "
+            "extern I64 ZcSafeMessageGet(I64 *_arg1, I64 *_arg2, "
+            "I64 mask, CTask *task);");
+        PrsBindCSymbol("ZcSafeMessageScan", host_message_scan, 4);
+        PrsBindCSymbol("ZcSafeMessageGet", host_message_get, 4);
+        int char_scan_compile_error = 0;
+        (void)execute_source_mode("<ARM64 CharScan input rebind>",
+            "I64 CharScan() { I64 arg1a, arg2a, arg1b, arg2b; "
+            "if (!ZcSafeMessageScan(&arg1a, &arg2a, "
+            "1 << MESSAGE_KEY_DOWN, Fs) || "
+            "!arg1a) return 0; else do "
+            "ZcSafeMessageGet(&arg1b, &arg2b, "
+            "1 << MESSAGE_KEY_UP, Fs); "
+            "while (!arg1b); return arg1a; }",
+            0, 0, NULL, 0, 0, 1, &char_scan_compile_error);
+        if (char_scan_compile_error) {
+            if (registered) guest_unwind_leave(&load.unwind);
+            else free(src);
+            return -1;
+        }
     }
     if (!strcmp(path, "/System/TaskBridge.ZC")) {
         /* TaskBridge's early hash helpers must use the managed task-table
@@ -10158,6 +12091,24 @@ static int load_source_path(const char *path, int merged, int recover) {
         PrsBindCSymbol("FileWrite", host_file_write, 5);
         PrsBindCSymbol("ZcSys", host_sys, 3);
         PrsBindCSymbol("ZcSystemTask", host_system_task, 0);
+        /* StartOS uses TaskBridge before the separate KTask source unit
+         * publishes its usual binding. Resolve the stock TaskValidate
+         * declaration here so early derived-task updates cannot call its
+         * unresolved bootstrap stub. */
+        PrsBindCSymbol("TaskValidate", host_task_validate, 1);
+        /* StartOS creates the window-manager task immediately after
+         * MakeSystem. Kernel.PRJ normally binds stock Spawn before that
+         * source runs; direct StartOS execution needs the same binding here. */
+        PrsBindCSymbol("Spawn", host_spawn, 7);
+        /* The extracted stock UserTask loop can issue TaskWait while
+         * MakeSystem is still loading. Publish the ARM64 scheduler adapter
+         * with TaskBridge's declaration instead of waiting for KTask. */
+        PrsBindCSymbol("TaskWait", host_task_wait, 2);
+        PrsBindCSymbol("ZcTaskWaitTimeout", host_task_wait_timeout, 3);
+        PrsBindCSymbol("ZcTabletSample", host_zc_tablet_sample, 0);
+        PrsBindCSymbol("ZcGrUpdateTaskWin", host_gr_update_task_win, 1);
+        PrsBindCSymbol("KbdMessagesQueue", host_kbd_messages_queue, 0);
+        PrsBindCSymbol("TaskMessage", host_task_message, 6);
         /* PopUp's server bridge probes the source-backed desktop loop before
          * UserTask.ZC is loaded, so make dynamic source calls available at
          * the initial TaskBridge load as well. */
@@ -10169,6 +12120,20 @@ static int load_source_path(const char *path, int merged, int recover) {
         PrsBindCSymbol("ZcSourceMetaGet", host_source_meta_get, 3);
         PrsBindCSymbol("ZcSourceMetaSet", host_source_meta_set, 3);
         PrsBindCSymbol("ZcDocInputBytes", host_doc_input_bytes, 3);
+        /* StartOS can execute stock ExeDoc while MakeSystem is still
+         * loading, before the later UserTask module. TaskBridge already
+         * declares these compiler hooks, so resolve their extern slots at
+         * this boundary just as the full shell does when UserTask loads. */
+        PrsBindCSymbol("ZcUserCompCtrlNew", host_user_compiler_new, 2);
+        PrsBindCSymbol("ZcUserCompCtrlDel", host_user_compiler_del, 1);
+        PrsBindCSymbol("ZcUserLex", host_user_lex, 1);
+        PrsBindCSymbol("ZcUserStatement2Bin", host_user_statement, 2);
+        PrsBindCSymbol("ZcUserCodeFree", host_user_code_free, 2);
+        PrsBindCSymbol("ZcUserPromptSet", host_user_prompt_set, 1);
+        PrsBindCSymbol("ZcUserOutputSet", host_user_output_set, 1);
+        PrsBindCSymbol("ZcUserTerminalAttach", host_user_terminal_attach, 2);
+        PrsBindCSymbol("ZcUserPutExcept", host_user_put_except, 0);
+        PrsBindCSymbol("ZcUserInputComplete", host_user_input_complete, 1);
         PrsBindCSymbol("Cd", host_cd, 2);
         PrsBindCSymbol("DirCur", host_dir_cur, 2);
         CHashGlblVar *blkdev = (CHashGlblVar *)HashFind(
@@ -10276,6 +12241,11 @@ static int load_source_path(const char *path, int merged, int recover) {
      * resolve to the same host implementation as the kernel declaration. */
     PrsBindCSymbol("MouseSet", host_mouse_set, 5);
     PrsBindCSymbol("SleepUntil", host_sleep_until, 1);
+    /* Bootstrap and stock source units may redeclare the clock after
+     * KernelC.HH has installed its first binding. Keep late extern aliases
+     * for the shared ZealOS TimeCal service attached to the same host clock.
+     * PrsBindCSymbol leaves an already-defined guest implementation alone. */
+    PrsBindCSymbol("TimeCal", host_time_cal, 0);
     PrsBindCSymbol("Clamp", host_clamp_f64, 3);
     PrsBindCSymbol("Max", host_max_f64, 2);
     PrsBindCSymbol("MaxI64", host_max_i64, 2);
@@ -10298,10 +12268,28 @@ static int load_source_path(const char *path, int merged, int recover) {
          * Bind after their declarations exist so source-backed modules can
          * compile against the same ASCII matching semantics as ZealOS. */
         PrsBindCSymbol("StrNICompare", host_str_nicompare, 3);
+        PrsBindCSymbol("StrICompare", host_str_icompare, 2);
         PrsBindCSymbol("StrIMatch", host_str_imatch, 2);
+        PrsBindCSymbol("StrMatch", host_str_match, 2);
         /* KernelC declares the compiler's ordered hash insertion primitive. */
         PrsBindCSymbol("HashAddAfter", host_hash_add_after, 3);
         PrsBindCSymbol("HashStr", host_guest_hash_str, 1);
+        /* The stock Hash application calls the compiler's logical entry-size
+         * helper from CompilerB.HH. The ARM64 compiler does not load that
+         * self-hosted compiler header, so expose the compatible hash-record
+         * adapter here with the declarations that stock startup makes global. */
+        execute_source("<ARM64 HashEntrySize declaration>",
+                       "extern I64 HashEntrySize(CHashSrcSym *tmph);");
+        PrsBindCSymbol("HashEntrySize", host_hash_entry_size, 1);
+        /* Keep the stock PCI report read-only. UTM's mapped ECAM and the
+         * Pi's guarded downstream config window share this backend. */
+        guest_sys_pci_buses = zc_pci_bus_count();
+        guest_sys_pci_services = 0;
+        PrsBindCSymbol("sys_pci_buses", &guest_sys_pci_buses, 0);
+        PrsBindCSymbol("sys_pci_services", &guest_sys_pci_services, 0);
+        PrsBindCSymbol("PCIReadU32", host_pci_read_u32, 4);
+        PrsBindCSymbol("PCIReadU16", host_pci_read_u16, 4);
+        PrsBindCSymbol("PCIReadU8", host_pci_read_u8, 4);
         /* Keep the compiler's single-table lookup distinct from HashFind,
          * which also walks the CHashTable::next chain. */
         PrsBindCSymbol("HashSingleTableFind", host_hash_single_table_find, 4);
@@ -10331,7 +12319,20 @@ static int load_source_path(const char *path, int merged, int recover) {
             zc_fail("KernelC task serial binding failed");
         PrsBindCSymbol("counts", &guest_counts, 0);
         PrsBindCSymbol("TimeCal", host_time_cal, 0);
-        PrsBindCSymbol("FifoI64Flush", host_fifo_i64_flush, 1);
+        PrsBindCSymbol("FifoU8New", host_fifo_u8_new, 2);
+        PrsBindCSymbol("FifoU8Del", host_fifo_u8_del, 1);
+        PrsBindCSymbol("FifoU8Insert", host_fifo_u8_insert, 2);
+        PrsBindCSymbol("FifoU8Remove", host_fifo_u8_remove, 2);
+        PrsBindCSymbol("FifoU8Peek", host_fifo_u8_peek, 2);
+        PrsBindCSymbol("FifoU8Flush", host_fifo_u8_flush, 1);
+        PrsBindCSymbol("FifoU8Count", host_fifo_u8_count, 1);
+        PrsBindCSymbol("FifoI64New", host_fifo_i64_new, 2);
+        PrsBindCSymbol("FifoI64Del", host_fifo_i64_del, 1);
+        PrsBindCSymbol("FifoI64Ins", host_fifo_i64_insert, 2);
+        PrsBindCSymbol("FifoI64Remove", host_fifo_i64_remove, 2);
+        PrsBindCSymbol("FifoI64Peek", host_fifo_i64_peek, 2);
+        PrsBindCSymbol("FifoI64Flush", host_fifo_i64_flush_full, 1);
+        PrsBindCSymbol("FifoI64Count", host_fifo_i64_count, 1);
         CHashClass *kbd = (CHashClass *)HashFind("CKbdStateGlobals",
                                                   Fs->hash_table, HTT_CLASS, 1);
         if (!kbd || kbd->sz <= 0 || kbd->sz > (1 << 20))
@@ -10410,6 +12411,7 @@ static int load_source_path(const char *path, int merged, int recover) {
         PrsBindCSymbol("PopCount", host_pop_count, 1);
     if (!strcmp(path, "/Kernel/KernelB.HH")) {
         bind_guest_task();
+        guest_bind_cpu_structs();
         PrsBindCSymbol("sys_boot_src", &guest_boot_source, 0);
         /* KernelB introduces this extern after the early host bindings run.
          * Rebind now that its CDate declaration exists. */
@@ -10446,56 +12448,12 @@ static int load_source_path(const char *path, int merged, int recover) {
         /* ZealOS's Call invokes a zero-argument JIT entry point. Rebind it
          * after KernelB declares the _CALL import. */
         PrsBindCSymbol("Call", host_call, 1);
-        CHashClass *cpu = (CHashClass *)HashFind("CCPU", Fs->hash_table,
-                                                  HTT_CLASS, 1);
-        if (!cpu || cpu->sz <= 0 || cpu->sz > (1 << 20))
-            zc_fail("invalid CCPU layout");
-        CMemberLst *cpu_addr = MemberFind("addr", cpu);
-        CMemberLst *cpu_num = MemberFind("num", cpu);
-        CMemberLst *cpu_exec = MemberFind("executive_task", cpu);
-        if (!task_field(cpu, "addr", 8, 0) ||
-            !task_field(cpu, "num", 8, 8) ||
-            !task_field(cpu, "executive_task", 8, -1) ||
-            !task_field(cpu, "idle_task", 8, -1) ||
-            !cpu_addr || !cpu_num || !cpu_exec)
-            zc_fail("pinned CCPU layout mismatch");
-        guest_cpu_structs = calloc(128, cpu->sz);
-        if (!guest_cpu_structs)
-            zc_fail("CCPU compatibility storage allocation failed");
-        *(void **)guest_cpu_structs = guest_cpu_structs;
-        *(int64_t *)((unsigned char *)guest_cpu_structs + cpu_num->off) = 0;
-        *(void **)((unsigned char *)guest_cpu_structs + cpu_exec->off) =
-            guest_fibers[0].words;
         // MultiProc.ZC assigns sys_task->gs = cpu_structs before it spawns
         // normal tasks; KTask.ZC then copies parent->gs into each child.
-        *(void **)((unsigned char *)guest_fibers[0].words + guest_gs_off) =
-            guest_cpu_structs;
-        PrsBindCSymbol("cpu_structs", &guest_cpu_structs, 0);
-        PrsBindCSymbol("ext", &guest_ext_table, 0);
         /* KernelB exposes the firmware framebuffer contract to ZealOS source. */
-        guest_fb_width = zeal_fb_screen_width();
-        guest_fb_height = zeal_fb_screen_height();
-        guest_fb_pitch = zeal_fb_pitch_bytes();
-        guest_fb_bpp = zeal_fb_bits_per_pixel();
-        guest_fb_addr = zeal_fb_address();
-        guest_text_globals[3] = guest_fb_addr;
-        guest_text_globals[4] = guest_fb_height / 8;
-        guest_text_globals[5] = guest_fb_width / 8;
-        guest_text_globals[8] = (guest_fb_pitch / 4) * guest_fb_height;
-        guest_text_globals[9] = guest_text_globals[8] * sizeof(uint32_t);
-        PrsBindCSymbol("sys_framebuffer_addr", &guest_fb_addr, 0);
-        PrsBindCSymbol("sys_framebuffer_width", &guest_fb_width, 0);
-        PrsBindCSymbol("sys_framebuffer_height", &guest_fb_height, 0);
-        PrsBindCSymbol("sys_framebuffer_pitch", &guest_fb_pitch, 0);
-        PrsBindCSymbol("sys_framebuffer_bpp", &guest_fb_bpp, 0);
         /* Limine exposes the active framebuffer mode, not the legacy VBE
          * mode catalogue. Report that one supported mode to source utilities. */
-        memset(guest_fb_modes, 0, sizeof(guest_fb_modes));
-        if (guest_fb_width <= UINT16_MAX && guest_fb_height <= UINT16_MAX) {
-            guest_fb_modes[0].width = (uint16_t)guest_fb_width;
-            guest_fb_modes[0].height = (uint16_t)guest_fb_height;
-        }
-        PrsBindCSymbol("sys_framebuffer_list", guest_fb_modes, 0);
+        guest_bind_framebuffer_globals();
         if (load_inner("/System/TaskBridge.ZC"))
             zc_fail("task bridge source missing");
         CHashClass *form_field = (CHashClass *)HashFind(
@@ -10884,6 +12842,12 @@ void zc_init(const void *archive, size_t size, zc_output_fn output) {
     compiler_recovery_active = 0;
     compiler_recovery_errors = 0;
     guest_task_bound = 0;
+    /* zreset rebuilds both allocator arenas while native platform mirrors
+     * outlive the old guest heap. Never reuse the previous CCPU allocation or
+     * its cached size: the address can be recycled for an unrelated small
+     * allocation before KernelB is included again. */
+    guest_cpu_structs = NULL;
+    guest_cpu_struct_size = 0;
     source_winmgr_active = 0;
     guest_current = guest_completed = 0;
     guest_job_count = 0;
@@ -10992,6 +12956,11 @@ void zc_init(const void *archive, size_t size, zc_output_fn output) {
     /* Bootstrap.ZC defines tS() in terms of this host monotonic clock. Bind it
      * before compiling Bootstrap so its zero-argument callsite resolves. */
     PrsBindCSymbol("ZcMonotonicNs", host_monotonic_ns, 0);
+    /* Stock StartOS includes its headers directly instead of loading them
+     * through load_source_path. Publish these functions before their extern
+     * declarations enter the compiler so those nested declarations resolve. */
+    PrsBindCSymbol("Cd", host_cd, 2);
+    PrsBindCSymbol("DirCur", host_dir_cur, 2);
     if (load_inner("/System/Bootstrap.ZC")) {
         guarded = 0;
         return;
@@ -11030,6 +12999,8 @@ void zc_init(const void *archive, size_t size, zc_output_fn output) {
                     {"ZcSystemTask", host_system_task, 0},
                     {"Call", host_call, 1},
                     {"ZcCallExtStr", host_call_ext_str_zero, 1},
+                    {"Option", host_option, 2},
+                    {"OptionGet", host_option_get, 1},
                     {"ZcTaskValidate", host_task_validate, 1},
                     {"ZcTaskKill", host_kill, 3},
                     {"ZcSpawn", host_spawn, 7},
@@ -11040,6 +13011,7 @@ void zc_init(const void *archive, size_t size, zc_output_fn output) {
                     {"MemCopy", host_copy, 3},  {"MemSet", host_set, 3}, {"SwapI64", host_swap, 2},
                     {"SwapU8", host_swap_u8, 2}, {"SwapU32", host_swap_u32, 2},
                     {"StrNICompare", host_str_nicompare, 3},
+                    {"StrCopy", host_str_copy, 2},
                     {"StrIMatch", host_str_imatch, 2},
                     {"DCBlotColor4", host_dc_blot_color4, 4},
                     {"GrRopEquU8NoClipping", host_gr_rop_equ_u8_no_clipping, 3},
@@ -11095,6 +13067,10 @@ int zc_start_graphics(void) {
         "/Kernel/KernelA.HH",
         "/Kernel/KernelB.HH",
         "/Kernel/KernelC.HH",
+        /* Kernel.PRJ loads SerialDev/Keyboard before StartOS. The extracted
+         * portable helpers provide that compiler context without importing
+         * PS/2 I/O, and must precede Menu/MakeSystem users. */
+        "/System/KeyboardBridge.ZC",
         "/Kernel/KMathB.ZC",
         "/Kernel/QueueBridge.ZC",
         "/System/TaskBridge.ZC",
@@ -11130,6 +13106,11 @@ int zc_start_graphics(void) {
         "/System/Ctrls/ViewAngles.ZC",
         /* Span and Strut use ZealOS's standard stateful button controls. */
         "/System/Ctrls/CtrlsBttn.ZC",
+        /* Stock reporting utilities depend on these common system modules.
+         * Load their real implementations into the desktop namespace. */
+        "/System/Memory.ZC",
+        "/System/BlkDev/DiskCheck.ZC",
+        "/System/BlkDev/Touch.ZC",
     };
     const unsigned char *archive = source_archive;
     size_t archive_len = archive_size;
@@ -11157,6 +13138,10 @@ int zc_start_graphics(void) {
             return -1;
         }
     }
+    /* SpriteRaster loaded with the early bridge; bind text borders to the
+     * source GrLine once the desktop graphics primitives are available. */
+    execute_source("<sprite text line binding>",
+                   "BootstrapSpriteTextLineSet(&GrLine);");
     /* GrInit's normal startup selects a palette before applications can save
      * it. The incremental source boot must do that too, rather than relying
      * on the fallback presenter's lazy initialization of an all-zero palette. */
@@ -11270,6 +13255,9 @@ int zc_start_gui_terminal(void) {
         "/System/DolDoc/DocPopUp.ZC",
         "/System/DolDoc/ColorPicker.ZC",
         "/System/DolDoc/DocClipBoard.ZC",
+        /* These loaders use DocGoToLine and the initialized document stack. */
+        "/System/MapFile.ZC",
+        "/System/God/BibleCompat.ZC",
         /* Rebind the terminal's RIGHT_AINCLUDE action to real SysFile. */
         "/System/DolDoc/DocTerm.ZC",
         "/System/TaskSettings.ZC",
@@ -11284,7 +13272,6 @@ int zc_start_gui_terminal(void) {
         "/System/SourceHome.ZC",
         "/System/VersionScalars.ZC",
         "/System/StringUtilities.ZC",
-        "/System/KeyboardBridge.ZC",
         "/System/DateBridge.ZC",
         "/Kernel/QuickSort.ZC",
         "/System/DolDoc/DocCompiler.ZC",

@@ -1,0 +1,88 @@
+// Map loading from stock /System/Hash.ZC.
+public U0 MapFileLoad(U8 *filename)
+{//Load map file so we have src line info.
+	U8			*st, *ptr, *name = ExtDefault(filename, "MAP"), *absname = FileNameAbs(name);
+	CDoc		*doc = DocRead(name);
+	CDocEntry	*doc_e;
+	CHashSrcSym	*tmph;
+	I64			 j, base=0;
+	CDebugInfo	*debug_info;
+
+	FileExtRemove(absname);
+	if (absname[1] == ':' && StrLen(absname) > 2 && (tmph = HashSingleTableFind(absname + 2, Fs->hash_table, HTT_MODULE)))
+		base = tmph(CHashGeneric *)->user_data0 + sizeof(CZXE);
+
+	if (!doc)
+	{
+		Free(name);
+		Free(absname);
+		return;
+	}
+	doc_e = doc->head.next;
+	while (doc_e != doc)
+	{
+		if (doc_e->type_u8 == DOCT_LINK)
+		{
+			if (*doc_e->tag)
+				st = MStrUtil(doc_e->tag, SUF_REM_TRAILING);
+			else
+				st = MStrUtil(doc_e->aux_str, SUF_REM_TRAILING);
+			if (tmph = HashSingleTableFind(st, Fs->hash_table, HTG_SRC_SYM))
+			{
+				if (*doc_e->tag)
+				{
+					Free(tmph->src_link);
+					tmph->src_link = doc_e->aux_str;
+					ptr = tmph->src_link;
+					if (ptr[0] && ptr[1] && ptr[2] == ':')
+					{
+						if (ptr[3] == ':')
+						{
+							if (blkdev.boot_drive_let)
+								ptr[3] = blkdev.boot_drive_let;
+							else
+								ptr[3] = 'C';
+						}
+						else if (ptr[3] == '~')
+						{
+							if (blkdev.home_dir && blkdev.home_dir[1] == ':')
+								ptr[3] = *blkdev.home_dir;
+							else
+								ptr[3] = 'C';
+						}
+					}
+					doc_e->aux_str = NULL;
+				}
+				if (tmph->type & (HTT_FUN | HTT_EXPORT_SYS_SYM) &&
+					!(debug_info = tmph->debug_info) && doc_e->bin_data &&
+					(debug_info = doc_e->bin_data->data))
+				{
+					// A map entry contains a two-word header followed by one
+					// offset per source line and a final sentinel. Do not trust
+					// line numbers from the file until they fit the payload.
+					if (doc_e->bin_data->size > MSize(debug_info) ||
+						doc_e->bin_data->size < offset(CDebugInfo.body) + 2 * sizeof(U32) ||
+						debug_info->max_line < debug_info->min_line ||
+						debug_info->max_line - debug_info->min_line >
+							(doc_e->bin_data->size - offset(CDebugInfo.body)) / sizeof(U32) - 2)
+						"Corrupt Map Entry\n";
+					else
+					{
+						doc_e->bin_data->data = NULL;
+						tmph->debug_info = debug_info;
+						for (j = 0; j < debug_info->max_line - debug_info->min_line + 2; j++)
+						{
+							if (debug_info->body[j])
+								debug_info->body[j] = debug_info->body[j] + base;
+						}
+					}
+				}
+			}
+			Free(st);
+		}
+		doc_e = doc_e->next;
+	}
+	DocDel(doc);
+	Free(name);
+	Free(absname);
+}

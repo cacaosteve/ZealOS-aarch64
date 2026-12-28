@@ -1,0 +1,379 @@
+// Serialized fields follow the packed CSprite definitions in stock Gr.HH.
+I64 GrSpritePackedChecks()
+{
+    CDC dc;
+    U8 *pixels = CAlloc(32 * 32), *records = CAlloc(32);
+    I32 value;
+    I64 result = 42;
+    if (!pixels || !records)
+        return 1;
+    MemSet(&dc, 0, sizeof(CDC));
+    dc.body = pixels;
+    dc.width = dc.width_internal = dc.height = 32;
+    dc.dc_signature = DCS_SIGNATURE_VAL;
+    dc.color.c0 = 3;
+    records[0] = SPT_COLOR;
+    records[1] = 5;
+    records[2] = SPT_SHIFT;
+    value = 2; MemCopy(records + 3, &value, sizeof(I32));
+    value = 1; MemCopy(records + 7, &value, sizeof(I32));
+    records[11] = SPT_PT;
+    value = 4; MemCopy(records + 12, &value, sizeof(I32));
+    value = 6; MemCopy(records + 16, &value, sizeof(I32));
+    records[20] = SPT_END;
+    Sprite3Packed(&dc, 0, 0, 0, records);
+    if (pixels[7 * 32 + 6] != 5 || dc.color.c0 != 3)
+        result = 2;
+    Free(records);
+    Free(pixels);
+    return result;
+}
+
+// Compare each stock record with the corresponding existing aligned bridge
+// record, followed by a point that proves the next record was found.
+I64 GrSpritePackedRecordsChecks()
+{
+    CDC a, b;
+    U8 *pa = CAlloc(64 * 64), *pb = CAlloc(64 * 64);
+    U8 *packed = CAlloc(256), *aligned = CAlloc(256);
+    I64 type, i, n, ps, as, result = 42;
+    I32 fields[8], point[9], tri[4];
+    if (!pa || !pb || !packed || !aligned)
+        return 1;
+    MemSet(&a, 0, sizeof(CDC)); MemSet(&b, 0, sizeof(CDC));
+    a.body = pa; b.body = pb;
+    a.width = b.width = a.width_internal = b.width_internal = 64;
+    a.height = b.height = 64;
+    a.dc_signature = b.dc_signature = DCS_SIGNATURE_VAL;
+    fields[0] = 10; fields[1] = 10; fields[2] = 20; fields[3] = 20;
+    fields[4] = 0; fields[5] = 0; fields[6] = 4; fields[7] = 0;
+    point[0] = 10; point[1] = 10; point[2] = 0;
+    point[3] = 20; point[4] = 10; point[5] = 0;
+    point[6] = 10; point[7] = 20; point[8] = 0;
+    tri[0] = 3; tri[1] = 0; tri[2] = 1; tri[3] = 2;
+    for (type = 2; type <= 29; type++)
+    {
+        MemSet(pa, 0, 64 * 64); MemSet(pb, 0, 64 * 64);
+        MemSet(packed, 0, 256); MemSet(aligned, 0, 256);
+        a.color.c0 = b.color.c0 = 3;
+        a.thick = b.thick = 1;
+        packed[0] = aligned[0] = type;
+        ps = 1; as = 1;
+        if (type == SPT_DITHER_COLOR)
+        {
+            packed[1] = aligned[2] = 3;
+            packed[2] = aligned[3] = 5;
+            ps = 3; as = 4;
+        }
+        else if (type == SPT_THICK)
+        {
+            n = 2;
+            MemCopy(packed + 1, &n, 4); MemCopy(aligned + 4, &n, 4);
+            ps = 5; as = 8;
+        }
+        else if (type == SPT_TRANSFORM_ON || type == SPT_TRANSFORM_OFF)
+            ps = as = 1;
+        else if (type == SPT_POLYPT)
+        {
+            n = 2;
+            MemCopy(packed + 1, &n, 4); MemCopy(aligned + 4, &n, 4);
+            MemCopy(packed + 5, fields, 8); MemCopy(aligned + 8, fields, 8);
+            packed[13] = aligned[16] = 0x24; // Two eastward moves.
+            ps = 14; as = 17;
+        }
+        else if (type == SPT_POLYLINE || type >= SPT_BSPLINE2 && type <= SPT_BSPLINE3_CLOSED)
+        {
+            n = 3;
+            MemCopy(packed + 1, &n, 4); MemCopy(aligned + 4, &n, 4);
+            if (type == SPT_POLYLINE)
+            {
+                MemCopy(packed + 5, fields, 24); MemCopy(aligned + 8, fields, 24);
+                ps = 29; as = 32;
+            }
+            else
+            {
+                MemCopy(packed + 5, point, 36); MemCopy(aligned + 8, point, 36);
+                ps = 41; as = 44;
+            }
+        }
+        else if (type == SPT_MESH || type == SPT_SHIFTABLE_MESH)
+        {
+            n = 3;
+            if (type == SPT_MESH)
+            {
+                // The aligned compatibility path historically accepts the
+                // stock mesh header, as produced by GrModels.
+                MemCopy(packed + 1, &n, 4); MemCopy(aligned + 1, &n, 4);
+                n = 1; MemCopy(packed + 5, &n, 4); MemCopy(aligned + 5, &n, 4);
+                ps = as = 9;
+            }
+            else
+            {
+                MemCopy(packed + 1, fields, 12); MemCopy(aligned + 4, fields, 12);
+                MemCopy(packed + 13, &n, 4); MemCopy(aligned + 16, &n, 4);
+                n = 1; MemCopy(packed + 17, &n, 4); MemCopy(aligned + 20, &n, 4);
+                ps = 21; as = 24;
+            }
+            MemCopy(packed + ps, point, 36); MemCopy(aligned + as, point, 36);
+            ps += 36; as += 36;
+            MemCopy(packed + ps, tri, 16); MemCopy(aligned + as, tri, 16);
+            ps += 16; as += 16;
+        }
+        else if (type == SPT_BITMAP)
+        {
+            fields[2] = 1; fields[3] = 1;
+            MemCopy(packed + 1, fields, 16); MemCopy(aligned + 1, fields, 16);
+            packed[17] = aligned[17] = 3;
+            ps = as = 25;
+            fields[2] = fields[3] = 20;
+        }
+        else if (type >= SPT_TEXT)
+        {
+            MemCopy(packed + 1, fields, 8); MemCopy(aligned + 4, fields, 8);
+            packed[9] = aligned[12] = 'A';
+            ps = 11; as = 14;
+        }
+        else
+        {
+            n = 4;
+            if (type == SPT_SHIFT || type == SPT_PT || type == SPT_FLOOD_FILL || type == SPT_FLOOD_FILL_NOT)
+                n = 2;
+            else if (type == SPT_CIRCLE)
+                n = 3;
+            MemCopy(packed + 1, fields, n * 4); MemCopy(aligned + 4, fields, n * 4);
+            ps = 1 + n * 4; as = 4 + n * 4;
+            if (type == SPT_ROTATED_RECT || type == SPT_ELLIPSE || type == SPT_POLYGON)
+            {
+                // A zero F64 angle; ARM64 aligned records have four pad bytes.
+                ps += 8; as += 12;
+                if (type == SPT_POLYGON)
+                {
+                    n = 4;
+                    MemCopy(packed + ps, &n, 4); MemCopy(aligned + as, &n, 4);
+                    ps += 4; as += 8;
+                }
+            }
+        }
+        if (type == SPT_TRANSFORM_ON)
+            packed[ps++] = aligned[as++] = SPT_TRANSFORM_OFF;
+        packed[ps++] = aligned[as++] = SPT_COLOR;
+        packed[ps++] = aligned[as++] = 7;
+        packed[ps++] = aligned[as++] = SPT_PT;
+        n = 40;
+        MemCopy(packed + ps, &n, 4); MemCopy(aligned + as + 3, &n, 4);
+        MemCopy(packed + ps + 4, &n, 4); MemCopy(aligned + as + 7, &n, 4);
+        ps += 8; as += 11;
+        packed[ps] = aligned[as] = SPT_END;
+        Sprite3(&a, 0, 0, 0, packed);
+        Sprite3Aligned(&b, 0, 0, 0, aligned);
+        if (type == SPT_SHIFT)
+            n = 50;
+        if (pa[n * 64 + n] != 7)
+            return 100 + type;
+        for (i = 0; i < 64 * 64; i++)
+            if (pa[i] != pb[i])
+                return 200 + type;
+    }
+    Free(aligned); Free(packed); Free(pb); Free(pa);
+    return result;
+}
+
+// Sprite editor callers pass TRUE for a single non-terminated element.
+I64 GrSpriteOneElementChecks()
+{
+    CDC dc;
+    U8 *pixels = CAlloc(32 * 32), *records = CAlloc(20);
+    I32 v;
+    I64 result = 42;
+    if (!pixels || !records)
+        return 1;
+    MemSet(&dc, 0, sizeof(CDC));
+    dc.body = pixels;
+    dc.width = dc.width_internal = dc.height = 32;
+    dc.dc_signature = DCS_SIGNATURE_VAL;
+    dc.color.c0 = 7;
+    records[0] = SPT_PT;
+    v = 4; MemCopy(records + 1, &v, 4); MemCopy(records + 5, &v, 4);
+    records[9] = SPT_PT;
+    v = 8; MemCopy(records + 10, &v, 4); MemCopy(records + 14, &v, 4);
+    Sprite3(&dc, 0, 0, 0, records, TRUE);
+    if (pixels[4 * 32 + 4] != 7 || pixels[8 * 32 + 8])
+        result = 2;
+    Free(records); Free(pixels);
+    return result;
+}
+
+// Stock applies a transformed shiftable mesh's offset after its matrix.
+I64 GrSpriteShiftMeshTransformChecks()
+{
+    CDC *a = DCNew(96,64), *b = DCNew(96,64);
+    U8 *sa = CAlloc(96), *sb = CAlloc(96);
+    I32 p[9], tri[4], n;
+    I64 i, drawn = 0, result = 42, saved_seed, saved_nontimer;
+    if (!a || !b || !sa || !sb) return 1;
+    MemSet(a->body,0,a->width_internal*a->height);
+    MemSet(b->body,0,b->width_internal*b->height);
+    Mat4x4IdentEqu(a->r); Mat4x4IdentEqu(b->r);
+    a->r[0]=b->r[0]=0x200000000;
+    a->flags |= DCF_TRANSFORMATION; b->flags |= DCF_TRANSFORMATION;
+    b->x=10; b->y=3; b->z=4;
+    p[0]=4; p[1]=4; p[2]=0; p[3]=14; p[4]=4; p[5]=0;
+    p[6]=4; p[7]=14; p[8]=0;
+    tri[0]=7; tri[1]=0; tri[2]=1; tri[3]=2;
+    sa[0]=SPT_SHIFTABLE_MESH;
+    n=10; MemCopy(sa+1,&n,4);
+    n=3; MemCopy(sa+5,&n,4);
+    n=4; MemCopy(sa+9,&n,4);
+    n=3; MemCopy(sa+13,&n,4); n=1; MemCopy(sa+17,&n,4);
+    MemCopy(sa+21,p,36); MemCopy(sa+57,tri,16);
+    sb[0]=SPT_MESH;
+    n=3; MemCopy(sb+1,&n,4); n=1; MemCopy(sb+5,&n,4);
+    MemCopy(sb+9,p,36); MemCopy(sb+45,tri,16);
+    // Mesh lighting uses probabilistic dither; compare geometry with the
+    // same random stream and restore the caller's random state afterwards.
+    saved_seed=Fs->rand_seed; saved_nontimer=Bt(&Fs->task_flags,TASKf_NONTIMER_RAND);
+    Bts(&Fs->task_flags,TASKf_NONTIMER_RAND);
+    Fs->rand_seed=12345; Sprite3(a,0,0,0,sa);
+    Fs->rand_seed=12345; Sprite3(b,0,0,0,sb);
+    Fs->rand_seed=saved_seed; BEqual(&Fs->task_flags,TASKf_NONTIMER_RAND,saved_nontimer);
+    for (i=0;i<96*64;i++)
+    {
+        if (b->body[i]) drawn++;
+        if (a->body[i]!=b->body[i]) result=2;
+    }
+    if (!drawn) result=3;
+    if (a->x!=0 || a->y!=0 || a->z!=0 ||
+            b->x!=10 || b->y!=3 || b->z!=4) result=4;
+    // A rejected mesh must also restore every translated coordinate.
+    n=0; MemCopy(sa+13,&n,4);
+    Sprite3(a,0,0,0,sa);
+    if (a->x!=0 || a->y!=0 || a->z!=0) result=5;
+    Free(sa); Free(sb); DCDel(a); DCDel(b);
+    return result;
+}
+
+// With x' = x + z, stock preserves each packed spline control point's Z.
+I64 GrSpriteSplineDepthTransformChecks()
+{
+    CDC *a=DCNew(64,64), *b=DCNew(64,64);
+    U8 *sa=CAlloc(64), *sb=CAlloc(64);
+    I32 pa[9], pb[9], n;
+    I64 i, drawn=0, result=42;
+    if (!a || !b || !sa || !sb) return 1;
+    MemSet(a->body,0,a->width_internal*a->height);
+    MemSet(b->body,0,b->width_internal*b->height);
+    Mat4x4IdentEqu(a->r); Mat4x4IdentEqu(b->r);
+    a->r[2]=0x100000000;
+    a->flags |= DCF_TRANSFORMATION; b->flags |= DCF_TRANSFORMATION;
+    a->color.c0=b->color.c0=7;
+    pa[0]=8; pa[1]=8; pa[2]=4;
+    pa[3]=20; pa[4]=8; pa[5]=8;
+    pa[6]=8; pa[7]=20; pa[8]=12;
+    for (i=0;i<3;i++)
+    {
+        pb[i*3]=pa[i*3]+pa[i*3+2];
+        pb[i*3+1]=pa[i*3+1]; pb[i*3+2]=pa[i*3+2];
+    }
+    sa[0]=sb[0]=SPT_BSPLINE2;
+    n=3; MemCopy(sa+1,&n,4); MemCopy(sb+1,&n,4);
+    MemCopy(sa+5,pa,36); MemCopy(sb+5,pb,36);
+    Sprite3(a,0,0,0,sa); Sprite3(b,0,0,0,sb);
+    for (i=0;i<64*64;i++)
+    {
+        if (b->body[i]) drawn++;
+        if (a->body[i]!=b->body[i]) result=2;
+    }
+    if (!drawn) result=3;
+    Free(sa); Free(sb); DCDel(a); DCDel(b);
+    return result;
+}
+
+I64 GrSpriteClippedLineChecks()
+{//Stock clips the endpoints before 32.32 line stepping.
+    CDC dc; U8 *pixels=CAlloc(32*32), *s=CAlloc(20);
+    I32 v; I64 i, x, y, expected, result=42;
+    if (!pixels || !s) return 1;
+    MemSet(&dc,0,sizeof(CDC)); dc.body=pixels;
+    dc.width=dc.width_internal=dc.height=32;
+    dc.dc_signature=DCS_SIGNATURE_VAL; dc.color.c0=7;
+    s[0]=SPT_LINE;
+    v=-5; MemCopy(s+1,&v,4); v=0; MemCopy(s+5,&v,4);
+    v=5; MemCopy(s+9,&v,4); v=3; MemCopy(s+13,&v,4);
+    Sprite3(&dc,0,0,0,s);
+    for (i=0;i<32*32;i++)
+    {
+        x=i%32; y=i/32;
+        expected=(y==1 && x<=2) || (y==2 && 3<=x<=5) || (y==3 && x==5);
+        if ((pixels[i]!=0)!=expected) result=2;
+    }
+    Free(s); Free(pixels); return result;
+}
+
+I64 GrSpriteNegativeCircleChecks()
+{//A negative-radius stock circle is a no-op, not the end of the stream.
+    CDC dc; U8 *pixels=CAlloc(32*32), *s=CAlloc(24);
+    I32 v; I64 result=42;
+    if (!pixels || !s) return 1;
+    MemSet(&dc,0,sizeof(CDC)); dc.body=pixels;
+    dc.width=dc.width_internal=dc.height=32;
+    dc.dc_signature=DCS_SIGNATURE_VAL; dc.color.c0=7;
+    s[0]=SPT_CIRCLE; v=10;
+    MemCopy(s+1,&v,4); MemCopy(s+5,&v,4);
+    v=-1; MemCopy(s+9,&v,4); s[13]=SPT_PT;
+    v=15; MemCopy(s+14,&v,4); MemCopy(s+18,&v,4);
+    Sprite3(&dc,0,0,0,s);
+    if (pixels[15*32+15]!=7) result=2;
+    Free(s); Free(pixels); return result;
+}
+
+I64 GrSpriteClippedWideRectChecks()
+{//The inclusive final column must not exceed GrRect's pre-clipping limit.
+    CDC dc; U8 *pixels=CAlloc(32*32), *s=CAlloc(20);
+    I32 v; I64 x,y,i,expected,result=42;
+    if (!pixels || !s) return 1;
+    MemSet(&dc,0,sizeof(CDC)); dc.body=pixels;
+    dc.width=dc.width_internal=dc.height=32;
+    dc.dc_signature=DCS_SIGNATURE_VAL; dc.color.c0=7;
+    s[0]=SPT_RECT;
+    v=-16380; MemCopy(s+1,&v,4); v=2; MemCopy(s+5,&v,4);
+    v=4; MemCopy(s+9,&v,4); v=4; MemCopy(s+13,&v,4);
+    Sprite3(&dc,0,0,0,s);
+    for (i=0;i<32*32;i++)
+    {
+        x=i%32; y=i/32; expected=x<=4 && 2<=y<=4;
+        if ((pixels[i]!=0)!=expected) result=2;
+    }
+    Free(s); Free(pixels); return result;
+}
+
+I64 GrSpriteScreenClipBoundsChecks()
+{//A partly off-screen task clips against both task and framebuffer bounds.
+    CDC dc; CTask *task=CAlloc(sizeof(CTask));
+    I64 x1=0,y1=0,x2=16,y2=0,result=42,screen_width;
+    if (!task) return 1;
+    MemSet(&dc,0,sizeof(CDC));
+    dc.width=dc.width_internal=dc.height=64;
+    dc.flags=DCF_SCREEN_BITMAP; dc.win_task=task;
+    task->win_left=-1; task->win_right=3;
+    task->win_top=0; task->win_bottom=3;
+    if (!BootstrapSpriteClipLine0(&dc,&x1,&y1,&x2,&y2) || x1!=8 || x2!=16)
+        result=2;
+    // A screen CDC can be larger than physical scanout.
+    screen_width=ZcFbScreenWidth();
+    dc.width=dc.width_internal=screen_width+64;
+    task->win_left=0; task->win_right=screen_width/8+5;
+    x1=0; y1=0; x2=screen_width+20; y2=0;
+    if (!BootstrapSpriteClipLine0(&dc,&x1,&y1,&x2,&y2) || x2!=screen_width-1)
+        result=3;
+    Free(task); return result;
+}
+
+I64 GrSpriteSplineProjectiveZWorkChecks()
+{//Projective motion can come entirely from changing control-point Z.
+    CD3I32 points[3]; I64 work;
+    MemSet(points,0,sizeof(points));
+    points[1].z=8; points[2].z=16;
+    work=SpriteSplineWork0(points,2);
+    if (work<=1) return 2;
+    return 42;
+}

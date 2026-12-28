@@ -1,5 +1,8 @@
 # Native compiler and persistent modules in UTM
 
+For a concise current status view, see the
+[ARM64 Preview 3 compatibility checklist](docs/acceptance/preview-3-compatibility-checklist.md).
+
 > This is a milestone and historical integration record. References below to
 > a “current” build describe the build at the time of the relevant test, not
 > necessarily the published Preview 2 images. For the present scope, see the
@@ -24,6 +27,25 @@ automatic startup binding; see [Pi storage status](docs/PI4-WRITABLE-STORAGE.md)
   Its 16 MiB data and 4 MiB executable arenas are separate from the legacy
   frontend's memory. `Free(NULL)` is a no-op. Allocation failure invalidates
   the native session and returns to the shell.
+- The development desktop loads stock `Memory.ZC` and `DiskCheck.ZC`, making
+  task-memory and disk free-space report dependencies available. The ARM64
+  allocator uses shared arenas rather than per-task reserved free lists, so
+  its task heap's `alloced_u8s` mirrors its live `used_u8s`; it does not imply
+  stock free-list or heap-walk parity. Disk free-space checking is verified
+  against a mounted disposable RedSea fixture, not every filesystem or Pi.
+- The development desktop also loads `Touch` from the pinned stock source,
+  with an ARM64 bridge adaptation that retains the filename through `DirNew`. File
+  attributes and dates can be persisted on the writable source volume; a QEMU
+  cold-reboot test covers saving and reopening them. Metadata updates on the
+  RAM and RedSea drives are not implemented and report that limitation. This
+  does not establish physical Pi metadata persistence.
+- The development desktop loads `MapFileLoad` after the document stack, with
+  ARM64 source-drive fallback for stock `::` and `~` links. It can attach a
+  map's source link to a matching guest-format hash entry; compiler-native
+  symbols use a separate hash layout, so this does not establish map/debug
+  parity for those symbols or compatibility with x86 ZXE map addresses. The
+  original Bible line-lookup functions are loaded separately after DolDoc;
+  the early keyboard callback from the complete Bible module is not installed.
 - A read-only, deterministic source archive is a third Limine module in both
   the ISO and GPT/EFI boot image. Includes read files from this archive.
 - On the 128 MiB PCI/UTM boot disk, `disk:Name.ZC` reads a separate 32 MiB
@@ -61,6 +83,182 @@ Licenses ship in the source archive.
 The original source pin was a local fork commit that could not be fetched from
 the public ZealOS repository. The current public commit has the same QuickSort
 SHA-256 and makes every pinned file independently retrievable.
+
+## Current source-catalog baseline (2026-12-27)
+
+The complete 340-entry compile-only source catalog was rerun in disposable PCI
+QEMU after the stock-style lexer raw-character/putback and token-savepoint work,
+ARM64 source-context fixes, and explicit classification of x86 compiler and
+BIOS boot/install sources. The latest 2026-12-27 run recorded 254 successful
+compile probes, four sources covered through their including program, 16
+architecture exclusions, and 66 blocked compile probes.
+`/System/Define.ZC` now compiles with the ARM64 memory-base
+binding.
+The normal-load checks for `/Apps/ToTheFront/Load.ZC` and
+`/Apps/X-Caliber/Load.ZC` passed. This is a compile probe, not proof that every
+compiled program runs or that isolated `StartOS.ZC`/`MakeSystem.ZC` compilation
+matches the production staged startup. The persistent desktop still does not
+execute full stock `StartUpTasks`; see the startup limitations below.
+
+The 66 catalog blockers are not 66 established compiler bugs. Their first
+diagnostics group into 29 missing symbols/dependencies, 25 “expected colon
+after label candidate” parser messages, eight expected-type messages, two
+missing members, one invalid `sizeof`, and one missing include. Context probes
+have confirmed nineteen sources compile with their pinned parent declarations;
+47 still lack a reusable passing normal-context probe. The missing include is
+in the stock BIOS installer source. See the dated catalog note for per-run
+classification, source hashes, and limits of this compile inventory.
+
+The 2026-12-27 repeat kept the same 340-entry classification and passed both
+normal-load probes. Its log, kernel, source archive, and startup fixture hashes
+are listed in the [current compatibility baseline](docs/acceptance/compatibility-baseline-2026-12-27.md).
+
+The current run also compiles `/Home/Net/Utilities/JSON/JSON.ZC`, previously
+blocked because the bootstrap compiler did not expose the stock token-stream
+savepoint helpers. `LexPushRestoreChecks` verifies token replay after
+`LexPopRestore` and continued consumption after `LexPopNoRestore`. This only
+verifies compilation and the lexer API fixture; executing JSON.ZC's complete
+top-level demo still faults in `ClassRep2`, so its runtime behavior is untested.
+
+The current run also compiles `/System/Hash.ZC`, previously blocked on the
+missing `HashEntrySize` declaration. The ARM64 bridge covers native compiler
+hash records, including string defines, globals, classes, keywords, and the
+stock `-1` fallback for functions without source debug bodies. Its regression
+fixture verifies the guest-created string-define size, class/global sizes,
+keyword length, and the function fallback. The bridge distinguishes native
+compiler records from guest-format entries by checking membership in the
+active compiler hash table, then reads the guest define's `data` offset from
+the pinned `CHashDefineStr` layout. The membership scan is bounded to one
+million entries. The full source-catalog count predates this bounds-only
+change; the expanded hash fixture passed again on the rebuilt kernel.
+It does not recreate the self-hosted compiler's complete source-symbol record
+model or establish parity for all file/module records. The PCI report surface binds
+stock `sys_pci_buses` and `PCIReadU8/16/32` as read-only operations: the UTM
+fixture found a present QEMU function and checked all three widths. Pi host
+platform tests cover the indirect-config address plan and its link/bounds
+gates. There is no physical Pi PCI enumeration result; on Pi the host bridge
+remains hidden and only the downstream bus is exposed when FDT and link state
+permit reads.
+
+The [current compatibility baseline](docs/acceptance/compatibility-baseline-2026-12-27.md)
+records the latest complete catalog repeat and its fingerprints. The
+[detailed catalog report](docs/acceptance/utm-source-catalog-2026-12-26.md)
+contains per-entry outcomes. Both describe a dirty development worktree, not a
+clean release revision.
+
+The bootstrap compiler bridge now implements stock `LexCharGet` raw-byte
+consumption and one-character putback, and `Lex` honors that pending byte.
+`LexFirstRemoveChecks` verifies marker preservation, raw-byte putback, token
+resume, and sprite-coordinate parsing in UTM. This remains a bounded bootstrap
+lexer, not the complete pinned `Compiler/Lex.ZC`: it reads a flat buffer and
+does not reproduce stock `LexCharGet` traversal over parsed DolDoc entries.
+`LexAttachDoc` currently supports only its default document arguments, and
+custom source frames/files remain unsupported. An earlier staged MakeSystem
+probe reached a stock `$LK` link embedded in a GodDoodle string and then failed
+on `Holy`; that was traced to the probe omitting the normal
+`DolDoc/DocCompiler.ZC` adapter after `MakeDoc`. Adding the adapter let the God
+include chain compile. The separate `StockGodCompile.ZC` fixture also compiles
+the pinned God modules. The ARM64 `DevInfo` and `Define` overlays now replace
+the x86 page-table and CZXE/memory-report assumptions with live ARM64
+translation registers and explicit architecture-specific descriptions. A
+staged `MakeSystem.ZC` probe now compiles and executes `MemPageRep`; full
+startup is still unverified. Loading `CompilerA.HH` in pinned `StartOS` order in the
+already-running bootstrap shell was previously reported to make the host's
+`KernelB.HH` task/heap ABI guard reject the load. That was not a valid
+reproduction: `KernelB.HH` had already been loaded before the compiler header.
+The new `make check-stock-startup-headers` target resets the native compiler,
+then compiles the exact pinned `StartOS.ZC` sequence (`KernelA.HH`,
+`CompilerA.HH`, `KernelB.HH`, `KernelC.HH`, `CompilerB.HH`) and invokes a
+fixture function. It passed in disposable PCI QEMU. This verifies the header
+order in a reset compiler, not full `StartOS` execution. The earlier staged
+probe's `MEM_PML2` failure was subsequently resolved by the guarded ARM64
+`DevInfo` and `Define` reports. The current staged MakeSystem probe compiles the
+full MakeSystem include chain and executes `MemPageRep`; it still does not
+verify the rest of the `StartOS` continuation or complete system startup. See
+the [latest DevInfo/MakeSystem evidence](docs/acceptance/utm-devinfo-makesystem-2026-12-26.md)
+and the [staged context history](docs/acceptance/utm-makesystem-context-2026-12-25.md).
+The parser also resolves stock `Fs->field`/`Gs->field` spellings to their
+zero-argument intrinsic when a same-named global variable would otherwise win
+name lookup. `StockStartupHeaders.ZC` verifies that `Fs->last_cc` and the
+mirrored include stack are readable during the exact startup header sequence.
+Its latest checks also cover stock hash purge, string comparison, and the
+ARM64 single-core interrupt-state macros. Native FS/GS segment lowering
+remains unsupported. The latest direct `StartOS` probe gets through graphics
+math initialization, then stops compiling `GrScreen.ZC` because `TextBorder`
+is not visible in that direct startup context, despite `MakeGr.ZC` including
+`GrTextBase.ZC` first. Full startup remains unverified; see the
+[direct startup investigation](docs/acceptance/utm-startos-direct-execution-2026-12-26.md).
+An additional direct load of pinned `StartOS.ZC` fails in the generic probe
+after `zreset`, which creates a fresh native compiler context unlike the
+stock boot-time compiler environment. That result is not valid evidence of a
+boot-time startup defect. See the
+[StartOS source-context investigation](docs/acceptance/utm-startos-source-context-2026-12-26.md).
+A newer compile-only probe loads the full pinned `StartOS.ZC` with
+`CCF_JUST_LOAD` through `ExeFile2` in the already booted ZealC system
+namespace; that source compiles successfully. This does not execute
+`StartOS`, reproduce the System task's exact boot-time `Fs`, or verify its
+desktop/Home continuation. The current inventory and QEMU log are linked from
+the [StartOS context investigation](docs/acceptance/utm-startos-source-context-2026-12-26.md).
+
+The pinned `Kernel/Sched.ZC` explicitly calls its scheduler round-robin and
+describes the executive as the head of each core's queue. `Kernel/MultiProc.ZC`
+contains AP startup, per-core executive tasks, and target-CPU job routing.
+Therefore upstream round-robin is cooperative scheduling **per core**, and
+multicore execution is part of the stock architecture. The ARM64 booter now
+requests Limine's AArch64 MP response and passes its address in handoff revision
+12. QEMU verified discovery of one and four CPUs. A disposable four-vCPU test
+also released and observed all three APs in an opt-in entry that only counts
+arrival and parks. Normal boots leave APs parked. The native task bridge is
+still CPU-0-only (`mp_count=1`), with no per-core executive, timer-aware AP
+state, or target-CPU job routing. This is a real parity gap, not merely a
+modern feature question. See the
+[`MP discovery and AP-start acceptance note`](docs/acceptance/utm-mp-discovery-2026-12-25.md).
+Existing single-CPU task checks do not verify SMP scheduling.
+The follow-up MultiCore LoadTest smoke probe also passed with QEMU configured
+for four vCPUs, but that guest still binds `mp_count` to 1 and the test exercises
+only the CPU-0 fallback. It provides no SMP evidence; see the
+[`four-vCPU acceptance note`](docs/acceptance/utm-app-installer-2026-12-25.md#four-vcpu-smoke-check).
+The task regression now checks three cooperative yields from two children in
+the exact order `1,2,1,2,1,2` and passed in disposable PCI QEMU. This confirms
+the tested single-CPU round-robin behavior only; it does not cover SMP task
+scheduling, timer preemption, or all upstream scheduler modes.
+
+The 2026-12-25 serial regression gate passed 223 frontend/upstream checks in
+diagnostic PCI QEMU, and the Pi 4B host-side platform test target passed its
+sanitizer checks. Their scope and hashes are recorded in
+[`utm-pi-host-regression-2026-12-25.md`](docs/acceptance/utm-pi-host-regression-2026-12-25.md);
+neither is physical Pi acceptance or complete interactive application
+acceptance. The 2026-12-26 recheck of `make check-serial` passed 125 upstream
+and 98 frontend checks on the current dirty worktree; see the
+[`current UTM regression recheck`](docs/acceptance/utm-regression-2026-12-26.md).
+The same note records a targeted stock-program/USB-input check; it covers
+selected demos and terminal recovery, not every bundled application.
+
+The current source, serial, host-side Pi and UTM installer/application evidence
+is indexed in the three dated reports:
+[`source catalog`](docs/acceptance/utm-source-catalog-2026-12-26.md),
+[`serial and Pi host regressions`](docs/acceptance/utm-pi-host-regression-2026-12-25.md),
+and [`installer/application regressions`](docs/acceptance/utm-app-installer-2026-12-25.md).
+The latest local Preview 3 candidates were built on 2026-12-27. Their hashes,
+automated UTM-shaped QEMU installer evidence, Pi image structure checks, and
+remaining acceptance limits are recorded in the
+[`current artifact report`](docs/acceptance/preview-3-current-artifacts-2026-12-27.md).
+The Pi image has not been flashed or booted on hardware. These are unpublished
+development images; the public README continues to point to Preview 2 until a
+clean, reviewed Preview 3 build is explicitly published.
+
+## Root MakeHome execution and cold-boot persistence — 2026-12-26
+
+`FW_VARS_IN=build/edk2-vars.fd make check-makehome-runtime` passed against the
+current worktree. `MakeHomeCapacityChecks` verifies that `TaskText` handles a
+full task table without dereferencing a failed `Spawn`. `MakeHomeExecutionChecks`
+executes the actual root `/MakeHome.ZC` on a disposable PCI QEMU disk, confirms
+the saved `/Home/Once.ZC` branch runs, checks that two terminal tasks appear,
+and verifies a separate user file remains intact. After the guest performs a
+cold disk-only reboot, `MakeHomeColdChecks` reads that file and returns `0x2a`.
+This covers the tested root `MakeHome` execution path and file persistence; it
+does not establish that every upstream startup source or the complete stock
+`StartOS` sequence executes unmodified.
 
 ## Use it
 
@@ -269,6 +467,17 @@ ARM64 atomic byte operations implement
 `Bt`/`LBts`/`LBtr`, the physical counter supplies `TSCGet`, and an F64 host
 conversion supplies `ToF64`.
 
+The stock `FifoU8` and `FifoI64` constructor, delete, insert, remove, peek,
+flush and count APIs are now bound to the ARM64 guest allocator. Their ring
+buffer capacity and wraparound behavior follow pinned
+`Kernel/KDataTypes.ZC`; critical sections preserve the caller's interrupt
+mask. The bridge remains single-CPU, so this is not an SMP synchronization
+primitive. `make check-fifo-runtime` exercises empty/full states, wraparound,
+peek/remove, flush and interrupt-mask restoration. The focused FIFO probe and
+the compile-only `StockGodCompile.ZC` fixture both passed on 2026-12-25; the
+latter verifies the God module dependency path compiles, not that the complete
+God application runs.
+
 ## Acceptance
 
 ```sh
@@ -355,8 +564,10 @@ oracle are needed before broad language compatibility can be claimed.
   previous filter before starting a fresh one. Nested filters remain absent.
   The reserved CPU-0 executive accepts `JobQueue` function calls with zero
   or `JOBf_FREE_ON_COMPLETE` flags, and the default queued `SpawnQueue` path;
-  SMP remains absent.
-  The bridge uses fixed 64 KiB stacks and has no timer preemption, SMP, full
+  SMP task scheduling remains absent. Limine discovery and the opt-in parked
+  AP startup probe are documented above.
+  The bridge uses fixed 64 KiB stacks and has no timer preemption, per-core
+  scheduling, full
   upstream `Spawn`/scheduler modes, or the full ZealOS task scheduler.
   Native `KeyGet` and key-masked root `MessageGet` block for a real key; a child
   named by `sys_focus_task` can park and wake on a real device key. Without
@@ -3668,8 +3879,11 @@ the boot index and background task initialize, the startup popup releases
 focus, graphical typing appears in the prompt, the suggestion window has
 visible geometry, Ctrl+F1 fills the unique fixture word, and autocomplete
 tears down cleanly. `make check-home-autostart` separately exercises the
-animated startup splash (over 3,000 changed pixels between scanouts), dismissal,
-popup windows, restored terminal focus and visible input. The same autocomplete
+animated startup splash and input routing. Its current run still leaves the
+splash visible after the Escape key pair is consumed; see the latest failure
+and frame evidence in the [2026-12-26 regression record](docs/acceptance/utm-regression-2026-12-26.md#home-startup-keyboard-binding-recheck).
+The popup scanout check was changed to run through the graphical terminal and
+has not yet been reached successfully. The same autocomplete
 probe also passed with the NEC xHCI controller, two nested USB hubs, and
 duplicate VirtIO keyboard/pointer devices left attached; USB ownership and
 autocomplete work together in that topology.
@@ -4299,6 +4513,29 @@ instead of x86 `DU8` assembly. No PS/2 port I/O is imported. The key-name
 buffer is initialized for control characters without a prefix, and bitmap
 indices are bounded before lookup. The pinned source is unchanged.
 
+The boot source sequence now loads this bridge immediately after `KernelC.HH`,
+before the menu renderer. This matches `Kernel.PRJ`, which loads
+`SerialDev/MakeSerialDev` (and therefore `Keyboard.ZC`) before `KMain` runs
+`StartOS`. The GUI-terminal loader no longer loads the bridge a second time.
+`check-arm64-source.py` checks this ordering. A staged `MakeSystem.ZC` probe
+with `KernelC.HH`, `KMathB.ZC`, and `KeyboardBridge.ZC` now gets past the
+previous `Training.ZC` missing-symbol failure. The bundle adapts the stock
+`GrTextBase.ZC` include to the existing ARM64 `TaskBridge.ZC` text-cell APIs
+and `GrAsm.ZC` declarations to existing ARM64 runtime and TaskBridge helpers,
+so both compile in the 340-entry catalog. The staged probe now compiles through
+`SpriteCode.ZC` using the ARM64 bridge's stock-style raw-character read and
+one-character putback behavior. The first staged run then reported an
+unresolved `Holy` token in `GodDoodle.ZC`. Follow-up showed that the reset
+probe had not loaded the bootstrap `DolDoc/DocCompiler.ZC` adapter that normal
+interactive startup loads. Adding that adapter after `DolDoc/MakeDoc` restored
+the three document-include bindings and let the God include chain compile.
+This was a probe-context false negative, not a confirmed source incompatibility.
+The staged compile still does not establish that full stock `StartOS` runs on
+ARM64. See the
+[latest source-catalog report](docs/acceptance/utm-source-catalog-2026-12-26.md)
+for the repeated counts and fingerprints; the prior detailed report contains
+the blocked-entry categories.
+
 The document lexer accepts packed character literals up to eight bytes and
 the escaped newline, tab, backspace, carriage return, NUL, quote and backslash
 forms needed by menu shortcuts. Malformed quotes throw a catchable `Lex`
@@ -4308,3 +4545,53 @@ expression-valued defines and general expression evaluation remain unported.
 The expanded Budget gate hovers the actual File/Edit/View items, checks
 continued presentation and input, creates a transaction through Edit → New
 Entry, and invokes File → Exit and File → Abort.
+
+## ARM backend integer bit-index address-of
+
+The ARM backend now accepts the stock ZealC bit-index form `&SPf_SEL` when the
+operand is an integer constant. In stock code this is used as the second
+argument to `Bt`, for example `Bt(&flags, &SPf_SEL)`. The backend emits the
+constant index value; address-of on variables and other pointer operands keeps
+its normal pointer behavior. `StockSpriteSideBarCompile.ZC` loads the pinned
+graphics context, executes this exact bit test, and returns `0x2a`; the test is
+part of `make check-stock-module-context`. The full 340-entry isolated source
+catalog at that point recorded 254 compiled, 6 intentionally skipped, and 80
+blocked entries; the newer source-catalog section above supersedes those counts.
+See [the latest source catalog report](docs/acceptance/utm-source-catalog-2026-12-26.md)
+for the repeat-run fingerprints and the prior report for remaining blocked categories.
+
+The dependency-aware `make check-stock-module-context` gate also loads the
+unchanged pinned `/System/DolDoc/DocRecalc.ZC` after the stock DolDoc
+prerequisites. The 2026-12-26 run passed with exit status 0 and
+`build/check-module-probe.log` records the module load. Its line-331 catalog
+diagnostic is limited to the isolated probe context; this does not establish
+complete DolDoc behavioral parity.
+
+The parser also accepts stock `_intern` declarations where the identifier is
+an opcode macro that expands to an integer, as in pinned `KernelB.HH` after
+`CompilerA.HH` is loaded. `IntrinsicNumeric.ZC` loads the pinned `KernelA.HH`,
+`CompilerA.HH`, and `KernelB.HH` sequence, then verifies the bound `Bsf` result
+for both set and empty inputs. It is included in `make check-compat-pci`. This
+fix removes the parser rejection from the `StartOS.ZC` probe; StartOS still
+does not compile in an isolated catalog task because its `sys_task` external
+data is not bound there. That result remains distinct from acceptance of the
+real staged startup.
+
+The parser accepts the leading-comma statement form used by pinned
+`System/DevInfo.ZC`. `LeadingCommaStatement.ZC` checks the form directly and
+is part of `make check-stock-module-context`. The refreshed complete
+340-entry source catalog recorded 254 compiled, six intentional architecture
+exclusions, and 80 other isolated-context blockers at that earlier point. The
+current catalog supersedes those counts as documented above. A Limine
+memory-map projection now supplies the stock `MEM_E801`, `MEM_E820`, and
+`MemBIOSTotal` interfaces; a guest regression checks the packed 20-byte
+`CMemE820` layout and usable-range report. The ARM64 page granule is also
+bound as `mem_page_size`. A guarded ARM64 page-table report now uses live EL1
+translation registers instead of x86 `MEM_PML2`/`MEM_PML3`/`MEM_PML4` symbols.
+The source-level check and staged MakeSystem probe pass, including execution
+of `MemPageRep`. The staged probe does not constitute full `StartOS` or whole
+system-project acceptance. See the
+[memory-map probe record](docs/acceptance/utm-memory-map-compat-2026-12-26.md),
+[MakeSystem probe record](docs/acceptance/utm-makesystem-context-2026-12-25.md),
+[latest DevInfo/MakeSystem evidence](docs/acceptance/utm-devinfo-makesystem-2026-12-26.md),
+and [source-catalog fingerprints](docs/acceptance/utm-source-catalog-2026-12-26.md).

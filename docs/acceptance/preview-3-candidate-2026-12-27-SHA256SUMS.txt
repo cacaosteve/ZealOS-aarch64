@@ -1,0 +1,2 @@
+ef3e5c05af405b592abde7c31270f19bd15d96d9985c8b8dacb4061c22e90fc4  zealos-aarch64-preview3-dev-2026-12-27-resetfix.iso
+8f7a4107e0c4b180492c551d0b080bc2bd2f80c96e6f3738265cec1ef1d4c71f  zealos-pi4b-preview3-dev-2026-12-27-resetfix.img

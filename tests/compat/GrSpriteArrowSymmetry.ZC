@@ -42,7 +42,7 @@ I64 GrSpriteArrowSymmetryChecks()
     MemCopy(records + 28, &y1, sizeof(I32));
     MemCopy(records + 32, &x2, sizeof(I32));
     MemCopy(records + 36, &y2, sizeof(I32));
-    Sprite3(dc, 400, 300, 0, records);
+    Sprite3Aligned(dc, 400, 300, 0, records);
 
     result = 42;
     if (ZcFbTextPixel(410, 320) != color) result = 3;

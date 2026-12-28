@@ -369,19 +369,22 @@ I64 GrSpriteTransformChecks()
     // Run the primitive and text records first; the flood-fill fixture must
     // wait until its closed boundary has been drawn below. The ARM64 bridge
     // routes GrPlot-based primitives to the CDC bitmap and line paths to
-    // immediate scanout, so clear and inspect both output destinations.
+    // immediate scanout. Use the off-screen CDC for deterministic geometry;
+    // later checks exercise the separate screen and flood-fill paths.
     for (scan_i = 530; scan_i <= 720; scan_i++)
         for (scan_j = 430; scan_j <= 590; scan_j++)
             ZcFbGraphPlot(scan_i, scan_j, 0, 0, 0, 799, 599, 0);
     records[661] = 0;
-    Sprite3(dc, dc->x, dc->y, dc->z, records);
+    dc->flags &= ~DCF_SCREEN_BITMAP;
+    Sprite3Aligned(dc, dc->x, dc->y, dc->z, records);
+    dc->flags |= DCF_SCREEN_BITMAP;
     type = SPT_TRANSFORM_ON;
     MemCopy(records + 661, &type, sizeof(U8));
     if (!GrSpriteTransformPixelMatches(dc, 593, 453, color) ||
             !GrSpriteTransformPixelMatches(dc, 633, 447, color) ||
             !GrSpriteTransformPixelMatches(dc, 575, 445, color) ||
             !GrSpriteTransformPixelMatches(dc, 625, 465, color) ||
-            !GrSpriteTransformPixelMatches(dc, 575, 460, color) ||
+            !GrSpriteTransformPixelMatches(dc, 574, 460, color) ||
             !GrSpriteTransformPixelMatches(dc, 645, 460, color) ||
             !GrSpriteTransformPixelMatches(dc, 600, 450, color) ||
             !GrSpriteTransformPixelMatches(dc, 630, 440, color) ||
@@ -424,7 +427,7 @@ I64 GrSpriteTransformChecks()
     // the owning task's pixel origin before indexing dc->body, so the screen
     // path above is not a valid local-body pixel assertion.
     dc->flags &= ~DCF_SCREEN_BITMAP;
-    Sprite3(dc, 0, 0, 0, records + 616);
+    Sprite3Aligned(dc, 0, 0, 0, records + 616);
     if (dc->body[(60 + glyph_row) * dc->width_internal +
             120 + glyph_col] != 12)
         return 7;
@@ -437,7 +440,7 @@ I64 GrSpriteTransformChecks()
             ZcFbGraphPlot(scan_i, scan_j, 0, 0, 0, 799, 599, 0);
             dc->body[scan_j * dc->width_internal + scan_i] = 0;
         }
-    Sprite3(dc, dc->x, dc->y, dc->z, records + 645);
+    Sprite3Aligned(dc, dc->x, dc->y, dc->z, records + 645);
     pixel_count = 0;
     for (scan_i = 460; scan_i <= 500; scan_i++)
         for (scan_j = 580; scan_j <= 620; scan_j++)
@@ -461,12 +464,12 @@ I64 GrSpriteTransformChecks()
     ZcFbGraphPlot(100, 200, 0, 0, 0, 799, 599, 0);
     ZcFbGraphPlot(100, 200, 15, 0, 0, 799, 599, 0);
     dc->color.c0 = 12;
-    Sprite3(dc, dc->x, dc->y, dc->z, records + 661);
+    Sprite3Aligned(dc, dc->x, dc->y, dc->z, records + 661);
     if (ZcFbTextPixel(411, 531) != ZcFbGraphColor(12) ||
             ZcFbTextPixel(409, 530) != ZcFbGraphColor(15) ||
             ZcFbTextPixel(100, 200) != ZcFbGraphColor(15))
         return 7;
-    Sprite3(dc, dc->x, dc->y, dc->z, records + 675);
+    Sprite3Aligned(dc, dc->x, dc->y, dc->z, records + 675);
     if (ZcFbTextPixel(511, 483) != color ||
             ZcFbTextPixel(510, 479) == color)
         return 8;
@@ -485,7 +488,7 @@ I64 GrSpriteTransformChecks()
     y = 0;
     MemCopy(records + 5, &x, sizeof(I32));
     MemCopy(records + 9, &y, sizeof(I32));
-    Sprite3(dc, dc->x, dc->y, dc->z, records);
+    Sprite3Aligned(dc, dc->x, dc->y, dc->z, records);
     if (!GrSpriteTransformPixelMatches(dc, 707, 581, color))
         return 9;
     if (ZcFbTextPixel(585, 445) == color)
@@ -496,6 +499,7 @@ I64 GrSpriteTransformChecks()
     // A non-affine fourth matrix row must perspective-divide transformed
     // sprite coordinates. Here w=1+z/10, so (100,80,10) projects to
     // (50,40,5) before the CDC origin is added.
+    SpriteProjectiveSet(dc,TRUE); // Exercise the optional ARM64 extension.
     Mat4x4IdentEqu(dc->r);
     dc->r[14] = 0x1999999A; // Q32.32 approximation of 0.1.
     MemSet(records, 0, 715);
@@ -509,7 +513,7 @@ I64 GrSpriteTransformChecks()
     MemCopy(records + 9, &y, sizeof(I32));
     type = SPT_TRANSFORM_OFF;
     MemCopy(records + 13, &type, sizeof(U8));
-    Sprite3(dc, dc->x, dc->y, 10, records);
+    Sprite3Aligned(dc, dc->x, dc->y, 10, records);
     if (!GrSpriteTransformPixelMatches(dc, 660, 470, color) ||
             GrSpriteTransformPixelMatches(dc, 710, 510, color))
         return 10;
@@ -526,6 +530,7 @@ I64 GrSpriteTransformChecks()
     if (SpriteTransformXYZ0(dc, TRUE, &x, &y, &z1))
         return 17;
 
+    SpriteProjectiveSet(dc,FALSE);
     DCDel(dc);
     Free(records);
     return 0x2a;

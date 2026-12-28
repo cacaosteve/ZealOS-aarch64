@@ -1,0 +1,23 @@
+// Oversized custom brush: compare a sprite circle to stock's circle primitive.
+I64 StockOversizedBrushChecks()
+{
+    CDC *a=DCNew(32,32),*b=DCNew(32,32),*brush=DCNew(800,601);
+    U8 *s=CAlloc(16); I32 f[3]; I64 i,painted=0,result=42;
+    if (!a || !b || !brush || !s) return 1;
+    MemSet(a->body,0,a->width_internal*a->height);
+    MemSet(b->body,0,b->width_internal*b->height);
+    MemSet(brush->body,0,brush->width_internal*brush->height);
+    brush->body[0]=1; brush->body[brush->width_internal+3]=3;
+    a->brush=brush; b->brush=brush; a->color=7; b->color=7;
+    s[0]=SPT_CIRCLE; f[0]=10; f[1]=10; f[2]=2; MemCopy(s+1,f,12);
+    Sprite3(a,0,0,0,s); GrCircle(b,10,10,2);
+    for (i=0;i<32*32;i++)
+    {
+        if (b->body[i]) painted++;
+        if (a->body[i]!=b->body[i]) result=3;
+    }
+    if (!painted) result=4;
+    a->brush=NULL; b->brush=NULL; DCDel(brush); Free(s); DCDel(a); DCDel(b);
+    return result;
+}
+Print("OVERSIZED BRUSH %d\n",StockOversizedBrushChecks());

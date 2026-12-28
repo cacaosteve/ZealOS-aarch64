@@ -1,0 +1,30 @@
+// The harness injects allocator pressure just before TouchFile calls DirNew.
+I64 TouchReuseChecks()
+{
+    CDirEntry entry;
+    U8 *contents;
+    I64 size;
+    if (FileWrite("/Home/TouchReuse.TXT", "data", 4) != 4)
+        return 1;
+    touch_reuse_happened = FALSE;
+    touch_reuse_allocation_failed = FALSE;
+    TouchFile("C:/Home/TouchReuse.TXT", "+T", 0x12345678);
+    if (touch_reuse_allocation_failed || touch_reuse_happened)
+        return 2;
+    if (!FileFind("/Home/TouchReuse.TXT", &entry, FUF_JUST_FILES))
+        return 3;
+    if (!(entry.attr & RS_ATTR_RESIDENT) || entry.datetime != 0x12345678)
+    {
+        Free(entry.full_name);
+        return 4;
+    }
+    Free(entry.full_name);
+    contents = FileRead("/Home/TouchReuse.TXT", &size);
+    if (!contents || size != 4 || StrCompare(contents, "data"))
+    {
+        Free(contents);
+        return 5;
+    }
+    Free(contents);
+    return 42;
+}

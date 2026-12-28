@@ -1,0 +1,168 @@
+// Large circle stamps preserve sample order and depth.
+I64 VeryLargePenChecks()
+{
+    CDC *dc; U8 *s; I32 f[3]; I64 c,i,result,expected;
+    for (c=0;c<5;c++)
+    {
+        dc=DCNew(64,64); s=CAlloc(32);
+        if (!dc || !s) return 1;
+        MemSet(dc->body,0,dc->width_internal*dc->height);
+        dc->thick=691; if (c==4) dc->thick=I32_MAX;
+        dc->color=7; s[0]=SPT_CIRCLE;
+        f[0]=32; f[1]=32; f[2]=1; MemCopy(s+1,f,12);
+        if (c==1) dc->flags|=DCF_TRANSFORMATION;
+        if (c==2)
+        {
+            dc->depth_buf=MAlloc(64*64*4); if (!dc->depth_buf) return 2;
+            MemSetU32(dc->depth_buf,I32_MAX,64*64);
+            dc->color=3; Sprite3(dc,0,0,10,s);
+            dc->color=7; Sprite3(dc,0,0,20,s);
+        }
+        else if (c==3)
+        {
+            MemSet(dc->body,1,dc->width_internal*dc->height);
+            dc->bkcolor.c0.color=0; dc->color.c0.rop=ROPB_COLLISION;
+            Sprite3(dc,0,0,0,s);
+        }
+        else Sprite3(dc,0,0,0,s);
+        result=42;
+        expected=7; if (c==2) expected=3; if (c==3) expected=1;
+        for (i=0;i<64*64;i++)
+            if (dc->body[i]!=expected) result=3+c;
+        if (c==2 && dc->depth_buf[0]!=10) result=7;
+        if (c==3 && dc->collision_count!=32768) result=8;
+        Free(s); DCDel(dc);
+        if (result!=42) return result;
+    }
+    return 42;
+}
+
+CDC *very_large_pen_dc;
+I64 very_large_pen_stage, very_large_pen_seen;
+U0 VeryLargePenObserver(U8 *unused)
+{
+    if (unused) {}
+    while (very_large_pen_stage==0) Yield;
+    if (very_large_pen_stage==1 && very_large_pen_dc->body[0]==7 &&
+            very_large_pen_dc->db_z==19 &&
+            (very_large_pen_dc->flags & DCF_TRANSFORMATION))
+        very_large_pen_seen=1;
+}
+I64 VeryLargePenYieldChecks()
+{
+    CDC *dc=DCNew(700,700); U8 *s=CAlloc(16); I32 f[3]; I64 result=42;
+    CTask *child;
+    if (!dc || !s) return 1;
+    MemSet(dc->body,0,dc->width_internal*dc->height);
+    dc->thick=3000; dc->color=7; dc->db_z=19;
+    dc->flags|=DCF_TRANSFORMATION;
+    s[0]=SPT_CIRCLE; f[0]=350; f[1]=350; f[2]=1; MemCopy(s+1,f,12);
+    very_large_pen_dc=dc; very_large_pen_seen=0; very_large_pen_stage=0;
+    child=Spawn(&VeryLargePenObserver);
+    if (!child) return 3;
+    very_large_pen_stage=1;
+    Sprite3(dc,0,0,0,s);
+    very_large_pen_stage=2;
+    while (TaskValidate(child)) Yield;
+    if (dc->body[0]!=7 || dc->body[699*dc->width_internal+699]!=7 ||
+            dc->db_z!=19 || !(dc->flags & DCF_TRANSFORMATION) ||
+            !very_large_pen_seen) result=2;
+    Free(s); DCDel(dc); return result;
+}
+// Tangent near the left edge, including overlapping stock circle samples.
+I64 VeryLargePenClipChecks()
+{
+    CDC *dc=DCNew(64,64); U8 *s=CAlloc(16); I32 f[3];
+    I64 i,count=0,sum=0,hash=0,result=42;
+    if (!dc || !s) return 1;
+    MemSet(dc->body,0,dc->width_internal*dc->height);
+    dc->thick=691; dc->color=7; s[0]=SPT_CIRCLE;
+    f[0]=-330; f[1]=32; f[2]=1; MemCopy(s+1,f,12);
+    Sprite3(dc,0,0,0,s);
+    for (i=0;i<64*64;i++)
+    {
+        if (dc->body[i]) { count++; sum+=(i+1)*dc->body[i]; }
+        hash=(hash*257+dc->body[i])%2147483647;
+    }
+    if (count!=1078 || sum!=15292193 || hash!=250351868) result=2;
+    Free(s); DCDel(dc); return result;
+}
+// Stock x86 records offscreen span measurements even when drawing is disabled.
+I64 VeryLargePenMeasureChecks()
+{
+    CDC *dc; U8 *s; I32 f[3]; I64 c,result,i,count,sum,hash;
+    for (c=0;c<6;c++)
+    {
+        if (c==2 || c==3) dc=DCNew(64,64,NULL,TRUE); else dc=DCNew(64,64);
+        s=CAlloc(16); if (!dc || !s) return 1;
+        dc->thick=691; dc->color=7;
+        if (c==5) MemSet(dc->body,0,dc->width_internal*dc->height);
+        dc->flags|=DCF_RECORD_EXTENTS|DCF_LOCATE_NEAREST|DCF_DONT_DRAW;
+        if (c==5) dc->flags &= ~DCF_DONT_DRAW;
+        dc->min_x=999999; dc->min_y=999999;
+        dc->max_x=-999999; dc->max_y=-999999;
+        dc->cur_x=0; dc->cur_y=0; dc->nearest_dist=999999999;
+        if (c==1)
+        {
+            dc->depth_buf=MAlloc(64*64*4); if (!dc->depth_buf) return 2;
+            MemSetU32(dc->depth_buf,I32_MAX,64*64);
+        }
+        s[0]=SPT_CIRCLE; f[0]=-1000; f[1]=32; f[2]=1;
+        if (c==3 || c==5) f[0]=-330;
+        if (c==4) f[0]=32;
+        MemCopy(s+1,f,12); Sprite3(dc,0,0,0,s);
+        result=42;
+        if ((c==0 || c==2) && (dc->nearest_dist!=996004 || dc->min_x!=999999 ||
+                dc->max_x!=-999999)) result=3+c;
+        if (c==1 && (dc->min_x!=-1347 || dc->min_y!=-314 ||
+                dc->max_x!=-653 || dc->max_y!=378)) result=4;
+        if (c==3 && (dc->min_x!=0 || dc->min_y!=0 || dc->max_x!=17 ||
+                dc->max_y!=63 || dc->nearest_dist!=0)) result=6;
+        if (c==4 && (dc->min_x!=0 || dc->min_y!=0 || dc->max_x!=63 ||
+                dc->max_y!=63 || dc->nearest_dist!=0)) result=7;
+        if (c==5)
+        {
+            count=0; sum=0; hash=0;
+            for (i=0;i<64*64;i++)
+            {
+                if (dc->body[i]) {count++; sum+=(i+1)*dc->body[i];}
+                hash=(hash*257+dc->body[i])%2147483647;
+            }
+            if (dc->min_x!=0 || dc->min_y!=0 || dc->max_x!=17 ||
+                    dc->max_y!=63 || dc->nearest_dist!=0 || count!=1078 ||
+                    sum!=15292193 || hash!=250351868) result=8;
+        }
+        Free(s); DCDel(dc); if (result!=42) return result;
+    }
+    return 42;
+}
+
+I64 VeryLargePenOnTopChecks()
+{
+    CDC *dc; CTask *task; U8 *s; I32 f[3];
+    I64 c,i,count,sum,hash;
+    for (c=0;c<2;c++)
+    {
+        dc=DCNew(64,64); task=CAlloc(sizeof(CTask)); s=CAlloc(16);
+        if (!dc || !task || !s) return 1;
+        MemSet(dc->body,0,dc->width_internal*dc->height);
+        task->pix_left=10; task->pix_top=9; task->pix_right=63; task->pix_bottom=63;
+        task->scroll_x=3; task->scroll_y=2;
+        if (c) task->scroll_z=2;
+        dc->win_task=task; dc->flags |= DCF_SCREEN_BITMAP | DCF_ON_TOP;
+        if (c) {dc->depth_buf=MAlloc(64*64*4); MemSetU32(dc->depth_buf,I32_MAX,64*64);}
+        dc->thick=691; dc->color=7; s[0]=SPT_CIRCLE;
+        f[0]=-330; f[1]=32; f[2]=1; MemCopy(s+1,f,12);
+        Sprite3(dc,0,0,0,s);
+        count=0; sum=0; hash=0;
+        for (i=0;i<64*64;i++)
+        {
+            if (dc->body[i]) {count++; sum+=(i+1)*dc->body[i];}
+            hash=(hash*257+dc->body[i])%2147483647;
+        }
+        if (count!=1093 || sum!=17871651 || hash!=528004153) return 3+c;
+        if (c && dc->depth_buf[20*64+10]!=2) return 5;
+        dc->win_task=NULL; Free(task); Free(s); DCDel(dc);
+    }
+    return 42;
+}

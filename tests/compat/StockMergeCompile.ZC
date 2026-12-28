@@ -1,0 +1,8 @@
+// Merge depends on Diff's abort flags in regular ZealOS startup order.
+#include "/System/Utils/Diff"
+#include "/System/Utils/Merge"
+
+I64 StockMergeCompileChecks()
+{
+    return 42;
+}

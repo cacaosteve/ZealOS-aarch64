@@ -1,6 +1,40 @@
-// Bounded Sched.ZC task-order and focus cycle over live cooperative tasks.
+// Bounded Sched.ZC round-robin order and focus cycle over cooperative tasks.
 I64 focus_ring_ready, focus_ring_owner, focus_ring_value;
 U8 focus_ring_first = 1, focus_ring_second = 2;
+I64 round_robin_len;
+U8 round_robin_order[6], round_robin_first = 1, round_robin_second = 2;
+
+U0 RoundRobinChild(U8 *data)
+{
+    I64 i;
+    for (i = 0; i < 3; i++) {
+        round_robin_order[round_robin_len++] = data[0];
+        Yield;
+    }
+}
+
+I64 TaskRoundRobinChecks()
+{
+    CTask *a, *b;
+    I64 i;
+    round_robin_len = 0;
+    a = Spawn(&RoundRobinChild, &round_robin_first);
+    if (!a) return 1;
+    b = Spawn(&RoundRobinChild, &round_robin_second);
+    if (!b) {
+        Kill(a);
+        return 2;
+    }
+    for (i = 0; i < 32 && (TaskValidate(a) || TaskValidate(b)); i++)
+        Yield;
+    if (TaskValidate(a)) Kill(a);
+    if (TaskValidate(b)) Kill(b);
+    if (round_robin_len != 6) return 3;
+    for (i = 0; i < 6; i++)
+        if (round_robin_order[i] != (i & 1) + 1)
+            return 4 + i;
+    return 42;
+}
 
 U0 FocusRingChild(U8 *data)
 {

@@ -1,0 +1,77 @@
+// Stock Mat4x4MulXYZ ignores the fourth matrix row for every sprite record.
+I64 StockDefaultTransformRowsChecks()
+{
+    CDC *a,*b; U8 *s; I32 f[4],p[9],tri[4],n;
+    I64 c,i,painted,result=42,kind,row;
+    for (c=0;c<64;c++)
+    {
+        a=DCNew(64,64); b=DCNew(64,64); s=CAlloc(256);
+        if (!a || !b || !s) return 1;
+        MemSet(a->body,0,a->width_internal*a->height);
+        MemSet(b->body,0,b->width_internal*b->height);
+        a->flags|=DCF_TRANSFORMATION; b->flags|=DCF_TRANSFORMATION;
+        a->color=7; b->color=7;
+        row=c%32;
+        if (row<8) b->r[12]=0x01000000;
+        else if (row<16) b->r[13]=0x01000000;
+        else if (row<24) b->r[14]=0x01000000;
+        else b->r[15]=0;
+        kind=c%8;
+        if (c>=32)
+        {
+            a->depth_buf=MAlloc(64*64*4); b->depth_buf=MAlloc(64*64*4);
+            if (!a->depth_buf || !b->depth_buf) return 2;
+            MemSetU32(a->depth_buf,I32_MAX,64*64);
+            MemSetU32(b->depth_buf,I32_MAX,64*64);
+        }
+        f[0]=8; f[1]=8; f[2]=28; f[3]=20;
+        p[0]=8; p[1]=8; p[2]=0; p[3]=28; p[4]=8; p[5]=0;
+        p[6]=8; p[7]=28; p[8]=0;
+        tri[0]=7; tri[1]=0; tri[2]=1; tri[3]=2;
+        if (kind<4)
+        {
+            if (kind==0) s[0]=SPT_PT;
+            if (kind==1) s[0]=SPT_LINE;
+            if (kind==2) s[0]=SPT_RECT;
+            if (kind==3) s[0]=SPT_CIRCLE;
+            MemCopy(s+1,f,16);
+            if (kind==0) s[9]=0;
+            if (kind==3) s[13]=0;
+        }
+        else if (kind==4) { s[0]=SPT_TEXT; MemCopy(s+1,f,8); s[9]='A'; s[10]='B'; }
+        else if (kind==5 || kind==6)
+        {
+            if (kind==5) s[0]=SPT_BSPLINE2; else s[0]=SPT_BSPLINE3;
+            n=3; MemCopy(s+1,&n,4); MemCopy(s+5,p,36);
+        }
+        else
+        {
+            s[0]=SPT_MESH; n=3; MemCopy(s+1,&n,4);
+            n=1; MemCopy(s+5,&n,4); MemCopy(s+9,p,36); MemCopy(s+45,tri,16);
+        }
+        Sprite3(a,0,0,10,s); Sprite3(b,0,0,10,s); painted=0;
+        for (i=0;i<64*64;i++)
+        {
+            if (a->body[i]) painted++;
+            if (a->body[i]!=b->body[i]) result=100+c;
+            if (a->depth_buf && a->depth_buf[i]!=b->depth_buf[i]) result=100+c;
+        }
+        if (!painted) result=200+c;
+        Free(s); DCDel(a); DCDel(b);
+        if (result!=42) return result;
+    }
+    return result;
+}
+
+I64 ProjectiveContextIsolationChecks()
+{
+    CDC *a=DCNew(32,32),*b=DCNew(32,32);
+    I64 ax=16,ay=8,az=0,bx=16,by=8,bz=0,result=42;
+    if (!a || !b) return 1;
+    a->r[12]=b->r[12]=0x10000000;
+    SpriteProjectiveSet(b,TRUE);
+    if (!SpriteTransformXYZ0(a,TRUE,&ax,&ay,&az) ||
+        !SpriteTransformXYZ0(b,TRUE,&bx,&by,&bz)) result=2;
+    if (ax!=16 || ay!=8 || bx!=8 || by!=4) result=3;
+    DCDel(a); DCDel(b); return result;
+}

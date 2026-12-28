@@ -1,0 +1,58 @@
+// LexPush/LexPopRestore must preserve the bootstrap compiler token stream.
+U8 lex_push_restore_source[] = "alpha beta;";
+U8 lex_push_restore_numeric_source[] = "123 beta;";
+
+I64 LexPushRestoreChecks()
+{
+    CCompCtrl *cc = CompCtrlNew(lex_push_restore_source);
+    CCompCtrl *numeric_cc = CompCtrlNew(lex_push_restore_numeric_source);
+    CLexFile *include = CAlloc(sizeof(CLexFile));
+    CLexFile *numeric_include = CAlloc(sizeof(CLexFile));
+    I64 token;
+
+    if (!cc || !numeric_cc || !include || !numeric_include)
+        return 1;
+    cc->lex_include_stack = include;
+    include->buf_ptr = cc->cur_buf_ptr;
+    numeric_cc->lex_include_stack = numeric_include;
+    numeric_include->buf_ptr = numeric_cc->cur_buf_ptr;
+
+    if (Lex(cc) != TK_IDENT || StrCompare(cc->cur_str, "alpha"))
+        return 2;
+    LexPush(cc);
+    if (Lex(cc) != TK_IDENT || StrCompare(cc->cur_str, "beta"))
+        return 3;
+    LexPopRestore(cc);
+    if (Lex(cc) != TK_IDENT || StrCompare(cc->cur_str, "beta"))
+        return 4;
+
+    LexPush(cc);
+    token = Lex(cc);
+    if (token != ';')
+        return 5;
+    LexPopNoRestore(cc);
+    if (Lex(cc) != TK_EOF)
+        return 6;
+
+    // Preserve a pending byte returned by LexCharGet, as stock LexBackupLastChar
+    // does when a caller has read ahead and marked that byte for reuse.
+    if (Lex(numeric_cc) != TK_I64 || numeric_cc->cur_i64 != 123)
+        return 7;
+    if (LexCharGet(numeric_cc) != ' ')
+        return 8;
+    Bts(&numeric_cc->flags, CCf_USE_LAST_U16);
+    LexPush(numeric_cc);
+    if (Lex(numeric_cc) != TK_IDENT || StrCompare(numeric_cc->cur_str, "beta"))
+        return 9;
+    LexPopRestore(numeric_cc);
+    if (Lex(numeric_cc) != TK_IDENT || StrCompare(numeric_cc->cur_str, "beta"))
+        return 10;
+
+    cc->lex_include_stack = NULL;
+    numeric_cc->lex_include_stack = NULL;
+    Free(include);
+    Free(numeric_include);
+    CompCtrlDel(cc);
+    CompCtrlDel(numeric_cc);
+    return 42;
+}

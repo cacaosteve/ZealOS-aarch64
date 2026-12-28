@@ -1,0 +1,42 @@
+class CHashEntrySizeFixture
+{
+    I64 value;
+    U8 text[13];
+};
+
+I64 HashEntrySizeFixtureGlobal;
+
+I64 HashEntrySizeFixtureFun()
+{
+    return 42;
+}
+
+I64 HashEntrySizeBridgeChecks()
+{
+    CHash *entry;
+    CHashDefineStr *define;
+
+    DefinePrint("HashEntrySizeFixtureDefine", "hash bytes");
+    define = HashFind("HashEntrySizeFixtureDefine", Fs->hash_table,
+                      HTT_DEFINE_STR);
+    if (!define || HashEntrySize(define) <= 0)
+        return 5;
+
+    entry = HashFind("CHashEntrySizeFixture", Fs->hash_table, HTT_CLASS);
+    if (!entry || HashEntrySize(entry) != sizeof(CHashEntrySizeFixture))
+        return 1;
+
+    entry = HashFind("HashEntrySizeFixtureGlobal", Fs->hash_table, HTT_GLOBAL_VAR);
+    if (!entry || HashEntrySize(entry) != sizeof(I64))
+        return 2;
+
+    entry = HashFind("HashEntrySizeFixtureFun", Fs->hash_table, HTT_FUN);
+    if (!entry || HashEntrySize(entry) != -1)
+        return 3;
+
+    entry = HashFind("if", Fs->hash_table, HTT_KEYWORD);
+    if (!entry || HashEntrySize(entry) != 2)
+        return 4;
+
+    return 42;
+}

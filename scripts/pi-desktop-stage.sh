@@ -41,8 +41,10 @@ bounded disk writes only within it. `psdopen` can retry the binding. The image b
 source banks and a full-size RedSea volume containing `/Home` and `/Tmp`.
 Once the partition is bound, ordinary `FileWrite` create/replace, `FileDel` for regular
 files, `DirMake`, empty-directory deletion, and recursive `DelTree` are enabled
-within existing directory capacity. Rename and automatic directory growth
-are not. `.ZC` saves and deletes use the separate source banks. `rspersist` is
+within existing directory capacity. Marked new Pi layouts also have journaled
+directory growth; old unmarked layouts do not. Guest growth and interruption
+recovery still need Pi runtime acceptance. Rename is not supported. `.ZC` saves
+and deletes use the separate source banks. `rspersist` is
 limited to the 128-sector bring-up format and must not be used to initialize
 this image.
 The desktop uses a packed 800x600 surface centered and integer-scaled into

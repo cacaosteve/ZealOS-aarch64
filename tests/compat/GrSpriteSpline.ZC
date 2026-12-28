@@ -13,13 +13,10 @@ I64 GrSpriteSplineCountPixels(CDC *dc, I64 left, I64 top, I64 width,
 U0 GrSpriteSplineFill(CDC *dc, I64 left, I64 top, I64 width, I64 height,
 		I64 color)
 {
-	I64 x, y, old_color;
-	old_color = dc->color.c0.color;
-	dc->color.c0.color = color;
+	I64 x, y;
 	for (y = 0; y < height; y++)
 		for (x = 0; x < width; x++)
-			GrPlot(dc, left + x, top + y);
-	dc->color.c0.color = old_color;
+			dc->body[(top + y) * dc->width_internal + left + x] = color;
 }
 
 I64 GrSpriteSplineChecks()
@@ -68,7 +65,7 @@ I64 GrSpriteSplineChecks()
 		MemCopy(records + 32, &x, sizeof(I32));
 		MemCopy(records + 36, &y, sizeof(I32));
 		MemCopy(records + 40, &z, sizeof(I32));
-		Sprite3(dc, 100, 100, 0, records);
+		Sprite3Aligned(dc, 100, 100, 0, records);
 		changed = GrSpriteSplineCountPixels(dc, 100, 100, 64, 48,
 				spline_color);
 		if (changed < 12)
@@ -91,7 +88,7 @@ I64 GrSpriteSplineChecks()
 	MemCopy(records, &record_type, sizeof(U8));
 	count = 2;
 	MemCopy(records + 4, &count, sizeof(I32));
-	Sprite3(dc, 100, 100, 0, records);
+	Sprite3Aligned(dc, 100, 100, 0, records);
 	if (GrSpriteSplineCountPixels(dc, 100, 100, 64, 48,
 		spline_color))
 	{

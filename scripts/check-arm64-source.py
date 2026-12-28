@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import struct
 import sys
-from arm64_source import extract_keyboard_helpers
+from arm64_source import extract_keyboard_helpers, extract_stock_prompt_display
 from arm64_source import translate_docputs_exception_cleanup
 from arm64_source import extract_string_utilities
 from arm64_source import (extract_sprite_elem_base_sizes, inject_sprite_elem_base_sizes,
@@ -22,11 +22,14 @@ from arm64_source import (translate_mathode, translate_conversion_math,
                           translate_f32_math, translate_vec3_math,
                           translate_vec4_math, translate_mat4_math,
                           translate_ndarray_math, translate_math_test_dependencies)
+from arm64_source import translate_grtextbase, translate_grasm
 from arm64_source import translate_debug_compat
 from arm64_source import (translate_mandel_single_cpu,
                           translate_make_tos_dependency,
                           translate_interrupt_demo_svc, translate_andnotmod_benchmark,
                           translate_cpurep_arm64,
+                          translate_devinfo_page_report_arm64,
+                          translate_define_kernel_report_arm64,
                           translate_pci_interrupts_gic_note,
                           translate_multicore_interrupts_cooperative,
                           translate_multicore_radix_single_cpu,
@@ -54,13 +57,66 @@ else:
 print('PASS ARM64 CPURep avoids the x86 SMBIOS dependency and reports core/timer facts',
       flush=True)
 
+devinfo_source = (root / 'upstream/pinned/System/DevInfo.ZC').read_bytes()
+devinfo_overlay = translate_devinfo_page_report_arm64(devinfo_source)
+for register in (b'arm64_ttbr0_el1', b'arm64_ttbr1_el1',
+                 b'arm64_tcr_el1', b'arm64_mair_el1'):
+    assert register in devinfo_overlay
+assert b'ZcArm64ReadSysReg' not in devinfo_overlay
+assert b'Page granule:%d KiB' in devinfo_overlay
+assert b'TTBR1_EL1 high-half map' in devinfo_overlay
+assert b'mem_mapped_space' not in devinfo_overlay
+assert b'MEM_PML2' not in devinfo_overlay
+assert b'MEM_2MEG_NUM' not in devinfo_overlay
+assert b'MEM_PML3' not in devinfo_overlay
+assert b'MEM_PML4' not in devinfo_overlay
+try:
+    translate_devinfo_page_report_arm64(
+        devinfo_source.replace(b'MEM_PML2', b'MEM_PMLX', 1))
+except ValueError:
+    pass
+else:
+    raise AssertionError('DevInfo overlay must reject changed x86 page-report fields')
+print('PASS ARM64 DevInfo reports live translation registers without x86 table aliases',
+      flush=True)
+
+define_source = (root / 'upstream/pinned/System/Define.ZC').read_bytes()
+define_overlay = translate_define_kernel_report_arm64(define_source)
+for name in (b'DD_KERNEL', b'DD_KERNEL_END', b'DD_MP_VECT',
+             b'DD_SYS_FIXED_AREA_BASE', b'DD_MEM_HEAP_BASE',
+             b'DD_MAPPED_SPACE_END'):
+    assert name in define_overlay
+for legacy in (b'mem_boot_base', b', MP_VECT_ADDR', b', SYS_FIXED_AREA',
+               b', MEM_MIN_MEG', b'dev.uncached_alias',
+               b'mem_physical_space', b'mem_mapped_space'):
+    assert legacy not in define_overlay
+try:
+    translate_define_kernel_report_arm64(
+        define_source.replace(b'DD_KERNEL_END', b'DD_KERNEL_STOP', 1))
+except ValueError:
+    pass
+else:
+    raise AssertionError('Define overlay must reject changed x86 report fields')
+print('PASS ARM64 Define report removes x86 CZXE and memory-map assumptions',
+      flush=True)
+
 string_utilities = extract_string_utilities(
     (root / 'upstream/pinned/Kernel/StrA.ZC').read_bytes(),
     (root / 'upstream/pinned/Kernel/StrB.ZC').read_bytes())
 assert re.search(rb'U32\s+char_bmp_word\[16\]', string_utilities)
 assert re.search(rb'U32\s+char_bmp_hex_numeric\[16\]', string_utilities)
 assert re.search(rb'U32\s+char_bmp_white_space\[16\]', string_utilities)
-print('PASS ARM64 string utility overlay exports pinned word/hex/whitespace bitmaps',
+assert string_utilities.count(b'I64 StrOcc(U8 *src, I64 ch)') == 1
+try:
+    extract_string_utilities(
+        (root / 'upstream/pinned/Kernel/StrA.ZC').read_bytes().replace(
+            b'I64 StrOcc(U8 *src, I64 ch)', b'I64 StrOccChanged(U8 *src, I64 ch)', 1),
+        (root / 'upstream/pinned/Kernel/StrB.ZC').read_bytes())
+except ValueError:
+    pass
+else:
+    raise AssertionError('string utility extraction must reject changed StrOcc')
+print('PASS ARM64 string utility overlay exports StrOcc and pinned character bitmaps',
       flush=True)
 
 fonted_source = (root / 'upstream/pinned/Demo/Graphics/FontEd.ZC').read_bytes()
@@ -669,7 +725,85 @@ for changed_keyboard, changed_printer in [
         pass
     else:
         raise AssertionError('keyboard helper extraction accepted changed dependencies')
+runtime = (root / 'src/zc/runtime.c').read_text()
+graphics_start = runtime.index('int zc_start_graphics(void)')
+graphics_end = runtime.index('int zc_start_winmgr(void)', graphics_start)
+graphics_modules = runtime[graphics_start:graphics_end]
+assert (graphics_modules.index('"/Kernel/KernelC.HH"') <
+        graphics_modules.index('"/System/KeyboardBridge.ZC"') <
+        graphics_modules.index('"/System/Menu.ZC"'))
+assert runtime.count('"/System/KeyboardBridge.ZC"') == 1
+assert '{"StrCopy", host_str_copy, 2}' in runtime
+kernel_c_include = runtime[runtime.index('if (!strcmp(path, "Kernel/KernelC.HH")) {',
+                                        runtime.index('static void guest_include_file_end')):]
+assert 'PrsBindCSymbol("StrCopy", host_str_copy, 2);' in kernel_c_include
+assert 'PrsBindCSymbol("SoundReset", host_sound_reset, 0);' in kernel_c_include
+assert 'PrsBindCSymbol("counts", &guest_counts, 0);' in kernel_c_include
+assert 'guest_bind_cpu_structs();' in kernel_c_include
+assert 'stock StartOS probe task bridge load failed' in kernel_c_include
+assert (root / 'tests/compat/StrCopyBasic.ZC').exists()
+grtextbase_source = (root / 'upstream/pinned/System/Gr/GrTextBase.ZC').read_bytes()
+grtextbase_overlay = translate_grtextbase(grtextbase_source)
+assert b'asm {' not in grtextbase_overlay
+assert b'_TEXT_CHAR::' not in grtextbase_overlay
+assert b'#ifndef ARM64_TASKBRIDGE_TEXTBASE' in grtextbase_overlay
+for symbol in (b'Bool TextChar(', b'Bool TextLenStr(', b'Bool TextLenAttrStr(',
+               b'Bool TextLenAttr(', b'U0 TextPrint(', b'U0 TextBorder(',
+               b'U0 TextRect('):
+    assert symbol in grtextbase_overlay
+for changed_textbase in (
+        grtextbase_source.replace(b'_TEXT_LEN_ATTR_STR::', b'_TEXT_LEN_ATTR_OTHER::', 1),
+        grtextbase_source.replace(b'public _extern _TEXT_CHAR Bool TextChar(',
+                                  b'public _extern _TEXT_CHAR Bool TextCell(', 1)):
+    try:
+        translate_grtextbase(changed_textbase)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('GrTextBase adaptation accepted changed upstream boundaries')
+grasm_source = (root / 'upstream/pinned/System/Gr/GrAsm.ZC').read_bytes()
+grasm_overlay = translate_grasm(grasm_source)
+assert b'asm {' not in grasm_overlay
+assert b'_DC_BLOT_COLOR4::' not in grasm_overlay
+assert b'#ifndef ARM64_TASKBRIDGE_TEXTBASE' in grasm_overlay
+assert b'Bool IsPixCovered0(' in grasm_overlay
+for symbol in (b'DCBlotColor4(', b'IsPixCovered0(', b'GrRopEquU8NoClipping('):
+    assert symbol in grasm_overlay
+for changed_grasm in (
+        grasm_source.replace(b'_IS_PIX_COVERED0::', b'_IS_PIX_COVERED1::', 1),
+        grasm_source.replace(b'IsPixCovered0(', b'IsPixCovered1(', 1)):
+    try:
+        translate_grasm(changed_grasm)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('GrAsm adaptation accepted changed upstream boundaries')
 task_bridge = (root / 'upstream/bootstrap/System/TaskBridge.ZC').read_text()
+assert '#define ARM64_TASKBRIDGE_TEXTBASE 1' in task_bridge
+task_bridge_strcopy = task_bridge[
+    task_bridge.index('U0 StrCopy(U8 *dest, U8 *source)'):
+    task_bridge.index('\n// Pinned Job.ZC jobs',
+                       task_bridge.index('U0 StrCopy(U8 *dest, U8 *source)'))]
+assert 'if (!dest)' in task_bridge_strcopy
+assert 'if (!source)' in task_bridge_strcopy
+assert 'MemCopy(dest, source, BootstrapStrLen(source) + 1);' in task_bridge_strcopy
+lex_first_remove = task_bridge[
+    task_bridge.index('public U8 *LexFirstRemove('):
+    task_bridge.index('\nU8 *LexExtStr(', task_bridge.index('public U8 *LexFirstRemove('))]
+assert 'cc->cur_buf_ptr = ptr;' in lex_first_remove
+assert 'if (_len) *_len = len;' in lex_first_remove
+assert 'result[len] = 0;' in lex_first_remove
+assert 'while (*scan && *scan != *ptr)' in lex_first_remove
+assert 'public CD2I32 *LexD2I32(' in task_bridge
+assert 'public CD3I32 *LexD3I32(' in task_bridge
+assert 'public I64 LexCharGet(CCompCtrl *cc)' in task_bridge
+assert 'if (Btr(&cc->flags, CCf_USE_LAST_U16))' in task_bridge
+assert 'CDoc *(*fp_doc_put)(CTask *task=NULL);' in task_bridge
+assert 'char_bmp_word[16] =' in task_bridge
+assert 'public U0 LexExcept(CCompCtrl *cc, U8 *str=NULL)' in task_bridge
+assert 'public F64 LexExpressionF64(CCompCtrl *cc)' in task_bridge
+assert 'p->x = LexExpressionI64(cc);' in task_bridge
+assert (root / 'tests/compat/LexFirstRemove.ZC').exists()
 menu_focus_start = task_bridge.index('public U0 BootstrapMenuFocusRestore(')
 menu_focus_end = task_bridge.index('\nU0 BootstrapMouseGlobalsInit()', menu_focus_start)
 menu_focus = task_bridge[menu_focus_start:menu_focus_end]
@@ -693,8 +827,11 @@ print('PASS pinned asynchronous sound effect entry points and task cleanup')
 full_compositor_start = task_bridge.index('Bool BootstrapTryUpstreamGrUpdateScreen()')
 full_compositor_end = task_bridge.index('\nU0 BootstrapGrUpdateTasks()', full_compositor_start)
 full_compositor = task_bridge[full_compositor_start:full_compositor_end]
-assert ('ZcFbShellTextCompose(gr.text_base, TEXT_COLS);\n'
-        '    bootstrap_gr_text_updates++;') in full_compositor
+compose_text = full_compositor.index(
+    'ZcFbShellTextCompose(gr.text_base, TEXT_COLS);')
+update_text_count = full_compositor.index(
+    'bootstrap_gr_text_updates++;', compose_text)
+assert compose_text < update_text_count
 pixel_visible_start = task_bridge.index('Bool BootstrapWinPixelVisible(')
 pixel_visible_end = task_bridge.index('\nBool TextChar(', pixel_visible_start)
 pixel_visible = task_bridge[pixel_visible_start:pixel_visible_end]
@@ -838,9 +975,11 @@ version_scalars = extract_version_scalars(
 version_match = re.search(r'sys_os_version = ([0-9.]+);\nU64\s+'
                           r'sys_os_version_sub = ([0-9]+);', version_scalars)
 assert version_match
-for name in ('sys_os_version_str', 'sys_os_version_full', 'sys_os_version_nice'):
-    assert (f'U8 *{name} = "ZealOS ARM64 V{version_match[1]}.'
-            f'{version_match[2]}' in version_scalars)
+assert f'sys_os_version = {version_match[1]};' in version_scalars
+assert f'sys_os_version_sub = {version_match[2]};' in version_scalars
+assert 'sys_os_version_str = MStrPrint("ZealOS ARM64 V%0.2f.%d", sys_os_version, sys_os_version_sub);' in version_scalars
+assert 'sys_os_version_nice = MStrPrint("%s\\t%D %T\\n", sys_os_version_str, sys_compile_time, sys_compile_time);' in version_scalars
+assert 'sys_os_version_full = MStrPrint("%s-%d.%d\\n", sys_os_version_str, sys_compile_time.date, sys_compile_time.time);' in version_scalars
 docterm = (root / 'upstream/pinned/System/DolDoc/DocTerm.ZC').read_bytes()
 assert b'SCX=15$$", STR_LEN - 1);' in translate_docterm(docterm)
 try:
@@ -1029,6 +1168,9 @@ assert win_focus_trace.count('ZcFocusTrace("WinToTop", sys_focus_task, task);') 
 assert win_focus_trace.count('ZcFocusTrace("WinFocus", sys_focus_task, task);') == 1
 job_source = (root / 'upstream/pinned/Kernel/Job.ZC').read_bytes()
 job_focus_trace = translate_job_focus_trace(job_source).decode('utf-8')
+assert job_focus_trace.count('task = Spawn(&InputFilterTask, NULL, "Input Filter",, server);\n'
+                             '\t\tif (!task)\n\t\t{\n\t\t\tPOPFD\n'
+                             '\t\t\tJobDel(res);\n\t\t\treturn NULL;\n\t\t}') == 1
 assert job_focus_trace.count('ZcFocusTrace("JobRunOne", sys_focus_task, master);') == 1
 sched_source = (root / 'upstream/pinned/Kernel/Sched.ZC').read_bytes()
 sched_focus_trace = translate_sched_focus_trace(sched_source).decode('utf-8')
@@ -1135,14 +1277,22 @@ assert user_slice.count(b'Free(old_task_title);') == 2
 assert b'ServerTaskCont' not in user_slice
 assert b'U0 UserCmdLine(I64 dummy=0)' in user_slice
 assert b'ZcCallExtStr("UserStartUp");' in user_slice
+assert b'ZcCallExtStr("Arm64StockPromptDisplay");' in user_slice
+prompt_display = extract_stock_prompt_display(
+    (root / 'upstream/pinned/Compiler/CMisc.ZC').read_bytes())
+assert b'ans=0x%08X=%d' in prompt_display and b'ansf=%15.7g' in prompt_display
+assert b'Fs->new_answer = FALSE;' in prompt_display
+assert b'if (st = DirCur)' in prompt_display and b'StrGet(' not in prompt_display
 assert b'CTask *User(U8 *format=NULL, ...)' in user_slice
 assert b'if (!task)\n\t\treturn NULL;' in user_slice
 home_source = (root / 'upstream/pinned/HomeSys.ZC').read_bytes()
 once_source = (root / 'upstream/pinned/Once.ZC').read_bytes()
 once_overlay = translate_home_once(once_source)
 assert b'Install onto hard drive' in once_overlay
-assert b'if (BootstrapGuiTerminalInstallPrompt())' in once_overlay
-assert b'BootstrapGuiTerminalInstall();' in once_overlay
+assert b'install = ZcCallExtStr("BootstrapGuiTerminalInstallPrompt");' in once_overlay
+assert b'if (YorN) "Installer unavailable in this session.\\n";' in once_overlay
+assert b'else if (install)' in once_overlay
+assert b'ZcCallExtStr("BootstrapGuiTerminalInstall");' in once_overlay
 assert b'RunFile("::/Misc/OSInstall",, TRUE);' not in once_overlay
 assert b'if (FileFind("::/Misc/Tour", NULL, FUF_JUST_DIRS))' in once_overlay
 assert b'ExeFile2("Tour.IN");' in once_overlay
@@ -1442,6 +1592,8 @@ assert b'Bts(&ac_task->display_flags, DISPLAYf_WIN_ON_TOP)' in zsplash_overlay
 assert b'MouseHard' not in zsplash_overlay and b'DrawStdMouse' not in zsplash_overlay
 assert b'DocPrint(' not in zsplash_overlay
 assert b'CTask *splash_task = Fs;' in zsplash_overlay
+assert zsplash_overlay.index(b'if (!DocPut)\n\t\tDocTermNew;') < \
+       zsplash_overlay.index(b'Bts(&Fs->put_doc->flags, DOCf_HIDE_CURSOR);')
 assert b'sys_focus_task = splash_task;' in zsplash_overlay
 assert b'sys_focus_task = old_focus;' in zsplash_overlay
 assert b'WinToTop(splash_task);' in zsplash_overlay

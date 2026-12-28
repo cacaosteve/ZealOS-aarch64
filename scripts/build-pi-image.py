@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 SECTOR = 512
 ALIGN_SECTORS = 2048  # 1 MiB
@@ -80,17 +81,22 @@ def make_mbr(total_sectors: int, boot_start: int, boot_count: int,
 def source_store_layout(root: pathlib.Path) -> dict[str, int]:
     layout = (root / "src/disk_layout.h").read_text()
     values: dict[str, int] = {}
-    for name in ("ZEAL_RS_SECTS", "ZEAL_SRC_SECTS", "ZEAL_SRC_SHADOW_SECTS"):
+    for name in ("ZEAL_RS_SECTS", "ZEAL_SRC_SECTS", "ZEAL_SRC_SHADOW_SECTS",
+                 "ZEAL_PI_GROWTH_JOURNAL_SLOTS"):
         match = re.search(rf"^#define\s+{name}\s+(\d+)(?:ull|u|ll)?\s*$",
                           layout, re.MULTILINE | re.IGNORECASE)
         if not match:
             raise ValueError(f"could not read {name} from src/disk_layout.h")
         values[name] = int(match.group(1))
+    journal_sectors = 3 + 3 * values.pop("ZEAL_PI_GROWTH_JOURNAL_SLOTS")
+    values["ZEAL_PI_GROWTH_JOURNAL_SECTORS"] = journal_sectors
+    values["ZEAL_PI_GROWTH_RESERVED_SECTORS"] = journal_sectors + 1
     return values
 
 
-def source_store_min_sectors(root: pathlib.Path) -> int:
-    return sum(source_store_layout(root).values())
+def source_store_min_sectors(layout: dict[str, int]) -> int:
+    return (layout["ZEAL_RS_SECTS"] + layout["ZEAL_SRC_SECTS"] +
+            layout["ZEAL_SRC_SHADOW_SECTS"] + layout["ZEAL_PI_GROWTH_RESERVED_SECTORS"])
 
 
 def initialize_source_banks(image: pathlib.Path, data_start: int,
@@ -98,11 +104,13 @@ def initialize_source_banks(image: pathlib.Path, data_start: int,
     """Initialize both empty source-bank headers inside the ZealOS partition."""
     source_a = layout["ZEAL_SRC_SECTS"]
     source_b = layout["ZEAL_SRC_SHADOW_SECTS"]
-    redsea = data_count - source_a - source_b
+    redsea = (data_count - source_a - source_b -
+              layout["ZEAL_PI_GROWTH_RESERVED_SECTORS"])
     if redsea < layout["ZEAL_RS_SECTS"]:
         raise ValueError("ZealOS data partition is too small for RedSea and source banks")
-    for first_lba, sectors in ((data_start + redsea, source_a),
-                               (data_start + redsea + source_a, source_b)):
+    source_first = redsea + layout["ZEAL_PI_GROWTH_RESERVED_SECTORS"]
+    for first_lba, sectors in ((data_start + source_first, source_a),
+                               (data_start + source_first + source_a, source_b)):
         header = bytearray(SECTOR)
         header[:8] = b"ZCSRC001"
         struct.pack_into("<II", header, 8, 1, sectors)
@@ -114,7 +122,7 @@ def initialize_source_banks(image: pathlib.Path, data_start: int,
 def redsea_layout(data_count: int, layout: dict[str, int]) -> dict[str, int]:
     source_sectors = (layout["ZEAL_SRC_SECTS"] +
                       layout["ZEAL_SRC_SHADOW_SECTS"])
-    redsea_sectors = data_count - source_sectors
+    redsea_sectors = data_count - source_sectors - layout["ZEAL_PI_GROWTH_RESERVED_SECTORS"]
     if redsea_sectors < layout["ZEAL_RS_SECTS"]:
         raise ValueError("ZealOS data partition is too small for RedSea and source banks")
     # RedSea uses one bitmap bit per 512-byte sector. The bitmap itself is
@@ -133,6 +141,9 @@ def redsea_layout(data_count: int, layout: dict[str, int]) -> dict[str, int]:
         "home_cluster": home_cluster,
         "home_sectors": HOME_DIR_SECTORS,
         "tmp_cluster": tmp_cluster,
+        "growth_journal_lba": redsea_sectors,
+        "growth_journal_sectors": layout["ZEAL_PI_GROWTH_JOURNAL_SECTORS"],
+        "source_a_lba": redsea_sectors + layout["ZEAL_PI_GROWTH_RESERVED_SECTORS"],
     }
 
 
@@ -197,6 +208,17 @@ def initialize_redsea(image: pathlib.Path, data_start: int,
         stream.write(home)
         stream.seek((data_start + tmp_cluster) * SECTOR)
         stream.write(tmp)
+        journal_lba = data_start + geometry["growth_journal_lba"]
+        stream.seek(journal_lba * SECTOR)
+        stream.write(bytes(geometry["growth_journal_sectors"] * SECTOR))
+        marker = bytearray(SECTOR)
+        struct.pack_into("<8sQQQQQI", marker, 0, b"RSGPI001", data_start,
+                         data_count, redsea_sectors,
+                         geometry["growth_journal_lba"], unique_id,
+                         geometry["growth_journal_sectors"])
+        struct.pack_into("<I", marker, 52, zlib.crc32(marker[:52]) & 0xffffffff)
+        stream.seek((journal_lba + geometry["growth_journal_sectors"]) * SECTOR)
+        stream.write(marker)
 
 
 def verify_redsea_image(image: pathlib.Path, data_start: int,
@@ -222,6 +244,23 @@ def verify_redsea_image(image: pathlib.Path, data_start: int,
                 root != root_cluster or bitmap != bitmap_sectors or
                 root <= bitmap or root >= sectors):
             raise ValueError("raw image RedSea geometry mismatch")
+
+        journal_lba = data_start + geometry["growth_journal_lba"]
+        stream.seek(journal_lba * SECTOR)
+        journal = stream.read(geometry["growth_journal_sectors"] * SECTOR)
+        stream.seek((journal_lba + geometry["growth_journal_sectors"]) * SECTOR)
+        marker = stream.read(SECTOR)
+        if len(journal) != geometry["growth_journal_sectors"] * SECTOR or any(journal):
+            raise ValueError("raw image Pi growth journal is not clean")
+        if (len(marker) != SECTOR or marker[:8] != b"RSGPI001" or
+                struct.unpack_from("<QQQQQ", marker, 8) !=
+                (data_start, data_count, redsea_sectors,
+                 geometry["growth_journal_lba"], _unique_id) or
+                struct.unpack_from("<I", marker, 48)[0] !=
+                geometry["growth_journal_sectors"] or
+                struct.unpack_from("<I", marker, 52)[0] !=
+                (zlib.crc32(marker[:52]) & 0xffffffff) or any(marker[56:])):
+            raise ValueError("raw image Pi growth journal marker is invalid")
 
         stream.seek((data_start + 1) * SECTOR)
         allocation = stream.read(SECTOR)
@@ -278,9 +317,10 @@ def verify_source_banks(image: pathlib.Path, data_start: int,
                         data_count: int, layout: dict[str, int]) -> None:
     source_a = layout["ZEAL_SRC_SECTS"]
     source_b = layout["ZEAL_SRC_SHADOW_SECTS"]
-    redsea = data_count - source_a - source_b
-    expected = ((data_start + redsea, source_a),
-                (data_start + redsea + source_a, source_b))
+    redsea = data_count - source_a - source_b - layout["ZEAL_PI_GROWTH_RESERVED_SECTORS"]
+    source_first = redsea + layout["ZEAL_PI_GROWTH_RESERVED_SECTORS"]
+    expected = ((data_start + source_first, source_a),
+                (data_start + source_first + source_a, source_b))
     with image.open("rb") as stream:
         for first_lba, sectors in expected:
             stream.seek(first_lba * SECTOR)
@@ -422,7 +462,7 @@ def build(args: argparse.Namespace) -> None:
     data_start = align_up(boot_start + boot_count, ALIGN_SECTORS)
     data_count = total_sectors - data_start
     source_layout = source_store_layout(root)
-    required_data = sum(source_layout.values())
+    required_data = source_store_min_sectors(source_layout)
     if args.size_mib * 1024 * 1024 % SECTOR or args.boot_mib * 1024 * 1024 % SECTOR:
         raise ValueError("image and boot sizes must be multiples of 512 bytes")
     if args.boot_mib < 512:

@@ -7,16 +7,16 @@ from pathlib import Path
 import re
 import sys
 import tarfile
-from arm64_source import translate_docputs_exception_cleanup
-from arm64_source import translate_docfile, translate_debug_compat, extract_source_dates, extract_string_utilities, translate_budget_strings, translate_span_worker_cleanup, translate_keepaway_nearest_ball, translate_xcaliber_shot_return, translate_xcaliber_draw_visibility, translate_xcaliber_key_descriptors, translate_xcaliber_fire_trace, translate_xcaliber_escape_scan, translate_xcaliber_held_input, translate_tothefront_draw, translate_tothefront_init, translate_tothefront_player_pick, translate_tothefront_ai, translate_tothefront_sentinel, extract_keyboard_helpers, translate_math, translate_conversion_math, translate_f32_math, translate_vec3_math, translate_vec4_math, translate_mat4_math, translate_ndarray_math, translate_math_test_dependencies, translate_sysrep_processor, translate_cpurep_arm64, translate_pick3d_class_terminator, translate_classmeta_callback, translate_mandel_single_cpu, translate_lighttable_memory_prompt, translate_make_tos_dependency, translate_make_home_dependency, translate_legacy_kernel_header, translate_tos_config_boot_memory, translate_memrep_arm64, translate_profiler_idle_sentinel, translate_interrupt_demo_svc, translate_andnotmod_benchmark, translate_pci_interrupts_gic_note, translate_multicore_interrupts_cooperative, translate_multicore_radix_single_cpu, translate_multicore_loadtest_jit, translate_multicore_lock_single_cpu, translate_blackdiamond_math_dependency, translate_elephant_walk_default_dc, translate_compile_demo, translate_cartesian_plot_color, translate_low_pass_filter_sampling, translate_polezeros_math_dependency, translate_symmetry_message_masks, translate_home_localize, translate_home_wrappers
+from arm64_source import extract_stock_prompt_display, translate_docputs_exception_cleanup
+from arm64_source import translate_docfile, translate_debug_compat, extract_source_dates, extract_string_utilities, translate_budget_strings, translate_span_worker_cleanup, translate_keepaway_nearest_ball, translate_xcaliber_shot_return, translate_xcaliber_draw_visibility, translate_xcaliber_key_descriptors, translate_xcaliber_fire_trace, translate_xcaliber_escape_scan, translate_xcaliber_held_input, translate_tothefront_draw, translate_tothefront_init, translate_tothefront_player_pick, translate_tothefront_ai, translate_tothefront_sentinel, extract_keyboard_helpers, translate_math, translate_conversion_math, translate_f32_math, translate_vec3_math, translate_vec4_math, translate_mat4_math, translate_ndarray_math, translate_math_test_dependencies, translate_sysrep_processor, translate_cpurep_arm64, translate_pick3d_class_terminator, translate_classmeta_callback, translate_mandel_single_cpu, translate_lighttable_memory_prompt, translate_make_tos_dependency, translate_make_home_dependency, translate_legacy_kernel_header, translate_tos_config_boot_memory, translate_memrep_arm64, translate_devinfo_page_report_arm64, translate_define_kernel_report_arm64, translate_profiler_idle_sentinel, translate_interrupt_demo_svc, translate_andnotmod_benchmark, translate_pci_interrupts_gic_note, translate_multicore_interrupts_cooperative, translate_multicore_radix_single_cpu, translate_multicore_loadtest_jit, translate_multicore_lock_single_cpu, translate_blackdiamond_math_dependency, translate_elephant_walk_default_dc, translate_compile_demo, translate_cartesian_plot_color, translate_low_pass_filter_sampling, translate_polezeros_math_dependency, translate_symmetry_message_masks, translate_home_localize, translate_home_wrappers
 from arm64_source import translate_jukepuppet_song_mask
 from arm64_source import translate_tos_misc_diskcheck
 from arm64_source import (extract_god_timer_pick, translate_palette_editor,
                           translate_fonted_draw_callback,
                           translate_wallpaper_compiler_stat, translate_wallpaper_desktop)
 
-from arm64_source import (extract_home_set, extract_home_startup, extract_home_startup_tasks, inject_home_startup_tasks, extract_version_scalars, extract_source_prompt, extract_source_training, extract_server_task, extract_user_task, extract_ktask_stack_grow, translate_doctree, translate_registry, translate_docterm, translate_doced, translate_docfind, translate_docform, translate_docpopup, translate_docrecalc, translate_grbitmap,
-                          translate_autocomplete_task, translate_grdc, translate_grscreen, translate_ktask, translate_mathode, translate_zsplash,
+from arm64_source import (extract_home_set, extract_home_startup, extract_home_startup_tasks, inject_home_startup_tasks, extract_version_scalars, extract_source_prompt, extract_source_training, extract_server_task, extract_user_task, extract_stock_dir, extract_stock_dir_links, extract_ktask_stack_grow, translate_doctree, translate_registry, translate_docterm, translate_doced, translate_docfind, translate_docform, translate_docpopup, translate_docrecalc, translate_grbitmap,
+                          translate_autocomplete_task, translate_grdc, translate_grscreen, translate_ktask, translate_mathode, translate_grtextbase, translate_grasm, translate_zsplash,
                           translate_winmgr, translate_win_focus_trace, translate_job_focus_trace, translate_sched_focus_trace, translate_filemgr, translate_home_once,
                           translate_grpalette, translate_message,
                           translate_stock_game_math_calls,
@@ -881,6 +881,16 @@ U0 TelnetDisconnect()
             data = translate_memrep_arm64(data)
         except ValueError as exc:
             raise SystemExit(f'ARM64 MemRep overlay no longer applies: {exc}') from exc
+    if rel == 'System/DevInfo.ZC':
+        try:
+            data = translate_devinfo_page_report_arm64(data)
+        except ValueError as exc:
+            raise SystemExit(f'ARM64 DevInfo overlay no longer applies: {exc}') from exc
+    if rel == 'System/Define.ZC':
+        try:
+            data = translate_define_kernel_report_arm64(data)
+        except ValueError as exc:
+            raise SystemExit(f'ARM64 Define overlay no longer applies: {exc}') from exc
     if rel == 'System/Utils/Profiler.ZC':
         try:
             data = translate_profiler_idle_sentinel(data)
@@ -1222,6 +1232,8 @@ U0 TelnetDisconnect()
         entries['System/VersionScalars.ZC'] = extract_version_scalars(data)
     if rel == 'Kernel/StrB.ZC':
         entries['System/SourcePrompt.ZC'] = extract_source_prompt(data)
+    if rel == 'Compiler/CMisc.ZC':
+        entries['System/StockPromptDisplay.ZC'] = extract_stock_prompt_display(data)
     if rel == 'System/Training.ZC':
         entries['System/SourceTraining.ZC'] = extract_source_training(data)
     if rel == 'System/Gr/GrScreen.ZC':
@@ -1274,6 +1286,16 @@ U0 TelnetDisconnect()
             data = translate_mathode(data)
         except ValueError as exc:
             raise SystemExit(f'ARM64 MathODE overlay no longer applies: {exc}') from exc
+    elif rel == 'System/Gr/GrTextBase.ZC':
+        try:
+            data = translate_grtextbase(data)
+        except ValueError as exc:
+            raise SystemExit(f'ARM64 GrTextBase overlay no longer applies: {exc}') from exc
+    elif rel == 'System/Gr/GrAsm.ZC':
+        try:
+            data = translate_grasm(data)
+        except ValueError as exc:
+            raise SystemExit(f'ARM64 GrAsm overlay no longer applies: {exc}') from exc
     elif rel == 'System/ZSplash.ZC':
         try:
             data = translate_zsplash(data)
@@ -1316,6 +1338,16 @@ U0 TelnetDisconnect()
             data = translate_ktask(data)
         except ValueError as exc:
             raise SystemExit(f'ARM64 KTask overlay no longer applies: {exc}') from exc
+    elif rel == 'Kernel/BlkDev/DiskDirB.ZC':
+        # The direct stock StartOS probe runs before the complete KMain disk
+        # project. Export just the unchanged directory-listing routine so the
+        # probe can satisfy startup's Dir call without compiling disk drivers.
+        try:
+            links = extract_stock_dir_links(
+                (root / 'upstream/pinned/Kernel/BlkDev/DiskDirA.ZC').read_bytes())
+            entries['System/Dir.ZC'] = links + b'\n' + extract_stock_dir(data)
+        except ValueError as exc:
+            raise SystemExit(f'ARM64 stock Dir extraction no longer applies: {exc}') from exc
     entries[rel] = data
 for path in sorted((root / 'upstream/bootstrap').rglob('*')):
     if path.is_file():

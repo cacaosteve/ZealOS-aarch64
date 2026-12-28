@@ -14,6 +14,8 @@
 /* handoff.flags */
 #define ZEAL_FLAG_PLAT_PI4 (1u << 0) /* BCM2711 / Pi UEFI — not QEMU virt */
 #define ZEAL_FLAG_DIAGNOSTICS (1u << 1) /* Run boot regression and framebuffer tests. */
+#define ZEAL_FLAG_MP_PROBE (1u << 2) /* Diagnostic AP start-and-park probe only. */
+#define ZEAL_FLAG_STOCK_STARTOS_PROBE (1u << 3) /* Execute pinned StartOS.ZC once at boot. */
 
 #define ZEAL_MEM_USABLE   1
 #define ZEAL_MEM_RESERVED 2
@@ -89,11 +91,30 @@ struct zeal_mem_entry {
     uint32_t pad;
 };
 
+/* Limine 12.9 AArch64 MP response ABI. Pointers are Limine-reported HHDM
+ * addresses. Keep this shape limited to the MP probe and append-only handoff. */
+struct zeal_mp_info {
+    uint32_t processor_id;
+    uint32_t reserved1;
+    uint64_t mpidr;
+    uint64_t reserved;
+    uint64_t goto_address;
+    uint64_t extra_argument;
+};
+
+struct zeal_mp_response {
+    uint64_t revision;
+    uint64_t flags;
+    uint64_t bsp_mpidr;
+    uint64_t cpu_count;
+    uint64_t cpus; /* pointer to cpu_count HHDM pointers */
+};
+
 struct zeal_handoff {
     uint64_t magic0;
     uint64_t magic1;
     uint32_t size; /* sizeof(struct zeal_handoff) */
-    uint32_t revision; /* 11; extensions are appended */
+    uint32_t revision; /* 12; extensions are appended */
     uint32_t bootloader_id; /* ZEAL_BL_* */
     uint32_t flags;
     uint64_t hhdm_offset;
@@ -138,4 +159,7 @@ struct zeal_handoff {
     uint64_t upgrade_kernel_size;
     uint64_t upgrade_booter_virt;
     uint64_t upgrade_booter_size;
+    /* revision >= 12; Limine MP response. APs remain parked until a
+     * scheduler-safe release path is implemented. */
+    uint64_t mp_response_virt;
 };

@@ -34,7 +34,7 @@ U0 SpawnQueueDeepWorker(U8 *data)
 I64 TaskSpawnQueueChecks()
 {
     I64 value = 42;
-    CTask *child, *parent, *nested, *full[8];
+    CTask *child, *parent, *nested, *full[12];
     CJob *job;
     I64 i, full_count;
     if (SpawnQueue(&SpawnQueueWorker, &value, "Wrong", 1) ||
@@ -76,7 +76,7 @@ I64 TaskSpawnQueueChecks()
     // Fill every app slot left after the persistent desktop services, rather
     // than assuming the old four-child pool size.
     full_count = 0;
-    for (i = 0; i < 8; i++) {
+    for (i = 0; i < 12; i++) {
         full[i] = Spawn(&SpawnQueueHold);
         if (!full[i]) break;
         full_count++;

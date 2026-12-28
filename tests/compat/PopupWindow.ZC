@@ -1,13 +1,18 @@
 I64 popup_window_release;
+I64 popup_window_ready;
 CTask *popup_window_child;
+CDoc *popup_window_written_doc;
 
 I64 PopupWindowOpen()
 {
     I64 i, valid, has_doc, shown;
 
     popup_window_release = 0;
+    popup_window_ready = 0;
     popup_window_child = NULL;
+    popup_window_written_doc = NULL;
     PopUp("DocPrint(DocPut, \"POPUP WINDOW READY\"); "
+          "popup_window_written_doc=DocPut; popup_window_ready=1; "
           "while(!popup_window_release) Yield; 42;",
           NULL, &popup_window_child);
     if (!TaskValidate(popup_window_child))
@@ -16,7 +21,9 @@ I64 PopupWindowOpen()
     {
         if (!TaskValidate(popup_window_child))
             return 2;
-        if (popup_window_child->display_doc &&
+        if (popup_window_ready &&
+            popup_window_written_doc == popup_window_child->put_doc &&
+            popup_window_child->display_doc &&
             Bt(&popup_window_child->display_flags, DISPLAYf_SHOW))
             return 42;
         Yield;
@@ -31,7 +38,9 @@ I64 PopupWindowOpen()
         if (Bt(&popup_window_child->display_flags, DISPLAYf_SHOW))
             shown = 1;
     }
-    Print("popup diag: task=%d doc=%d shown=%d\n", valid, has_doc, shown);
+    Print("popup diag: task=%d doc=%d shown=%d ready=%d put_matches=%d\n",
+          valid, has_doc, shown, popup_window_ready,
+          valid && popup_window_written_doc == popup_window_child->put_doc);
     return 3;
 }
 

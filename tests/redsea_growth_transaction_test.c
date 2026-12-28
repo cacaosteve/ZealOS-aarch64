@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../src/redsea_growth_transaction.h"
-#define CAP 2200
+#define CAP 4200
 struct disk { unsigned calls, fail; int tear; unsigned char s[CAP][512]; };
 static int rd(void *p,uint64_t l,uint8_t b[512]) { struct disk *d=p; if(l>=CAP || ++d->calls==d->fail)return 0; memcpy(b,d->s[l],512); return 1; }
 static int wr(void *p,uint64_t l,const uint8_t b[512]) { struct disk *d=p; if(l>=CAP)return 0; if(++d->calls==d->fail) { if(d->tear)memcpy(d->s[l],b,d->tear); return 0; } memcpy(d->s[l],b,512); return 1; }
@@ -23,6 +23,10 @@ static void init(struct disk *d) {
 }
 static struct zu_journal journal(struct disk *d) {
     struct zu_journal j={{d,rd,wr,flush,CAP,34},2048,2200,650,0}; return j;
+}
+static struct zu_journal pi_journal(struct disk *d) {
+    /* Pi partition: RedSea ends at 2200, followed by its private journal. */
+    struct zu_journal j={{d,rd,wr,flush,CAP,2200},2048,2200,650,0}; return j;
 }
 int main(void) {
     struct disk *d=malloc(sizeof(*d));
@@ -106,6 +110,34 @@ int main(void) {
                    rsg_u64(d->s[2060]+104)!=2))return 35;
     }
     free(relative);
+    /* Pi's private journal sits after RedSea rather than in the UTM EFI gap.
+     * Exercise the same physical-LBA/partition-relative relocation contract. */
+    init(d);zu_put64(d->s[2048]+8,0);zu_put64(d->s[2048]+24,2);
+    zu_put64(d->s[2050]+40,2);zu_put64(d->s[2050]+104,2);
+    zu_put64(d->s[2050]+168,12);zu_put64(d->s[2050]+232,13);
+    zu_put64(d->s[2060]+40,12);zu_put64(d->s[2060]+104,2);
+    j=pi_journal(d);
+    if(!zu_journal_begin(&j))return 36;
+    d->calls=0;if(!rsg_grow(&j,2048,152,1,2048,2050,2070,2048,0,owner))return 37;
+    unsigned pi_calls=d->calls;
+    if(!zu_journal_commit(&j)||rsg_u64(d->s[2048]+24)!=22||
+       rsg_u64(d->s[2070]+40)!=22||memcmp(d->s[2061],"hello",5))return 38;
+    for(int tear=0;tear<=256;tear+=128) for(unsigned cut=1;cut<=pi_calls;cut++) {
+        init(d);zu_put64(d->s[2048]+8,0);zu_put64(d->s[2048]+24,2);
+        zu_put64(d->s[2050]+40,2);zu_put64(d->s[2050]+104,2);
+        zu_put64(d->s[2050]+168,12);zu_put64(d->s[2050]+232,13);
+        zu_put64(d->s[2060]+40,12);zu_put64(d->s[2060]+104,2);
+        j=pi_journal(d);if(!zu_journal_begin(&j))return 39;
+        d->calls=0;d->fail=cut;d->tear=tear;
+        int ok=rsg_grow(&j,2048,152,1,2048,2050,2070,2048,0,owner);
+        d->fail=0;d->tear=0;
+        if(ok) {if(!zu_journal_commit(&j))return 40;}
+        else if(!zu_journal_recover(&j))return 41;
+        if(memcmp(d->s[2061],"hello",5) ||
+           (!ok && (rsg_u64(d->s[2048]+24)!=2 ||
+                    rsg_u64(d->s[2050]+40)!=2 ||
+                    rsg_u64(d->s[2060]+104)!=2)))return 42;
+    }
     /* Reject cross-linked files, a directory cycle, and a missing bitmap bit
      * before issuing any journalled metadata update. */
     for(unsigned corruption=0;corruption<3;corruption++) {
@@ -132,5 +164,5 @@ int main(void) {
         if(!((root==2050 && parent==2050) || (root==2070 && parent==2070)) ||
            memcmp(d->s[2061],"hello",5))return 17;
     }
-    free(owner);free(d);printf("PASS journalled root (%u), nested (%u), and partition-relative (%u) relocation failure points, torn writes, interrupted commits, and rejected cross-links/cycles\n",growth_calls,nested_calls,relative_calls);return 0;
+    free(owner);free(d);printf("PASS journalled root (%u), nested (%u), UTM-relative (%u), and Pi-private-journal (%u) relocation failure points, torn writes, interrupted commits, and rejected cross-links/cycles\n",growth_calls,nested_calls,relative_calls,pi_calls);return 0;
 }

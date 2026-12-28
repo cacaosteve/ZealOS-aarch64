@@ -115,6 +115,16 @@ static void user_doc_include_close(CLexFile *file) {
     file->port_close = NULL;
 }
 static void user_doc_include(CLexer *lex, CLexFile *file, int64_t size) {
+    if (stock_startos_probe_trace && file &&
+        stock_startos_probe_trace_count < 1024) {
+        char breadcrumb[320];
+        snprintf(breadcrumb, sizeof(breadcrumb),
+                 "stock-startos: include-enter %s:%lld\n",
+                 file->filename ? file->filename : "<unknown>",
+                 (long long)(file->ln + 1));
+        zc_output(breadcrumb);
+        stock_startos_probe_trace_count++;
+    }
     (void)lex;
     /* Early boot includes remain ordinary text until DolDoc is initialized.
      * Once available, use the same reader as ExeDoc, including binary tokens.
@@ -360,6 +370,8 @@ static int64_t host_user_lex(int64_t *a) {
     }
     c->lex = LexerNew(c->doc.input ? c->doc_filename : "<command>", c->input ? c->input : "");
     c->lex->port_include = user_doc_include;
+    c->lex->port_file_end = guest_include_file_end;
+    c->lex->port_exec = guest_source_exec_trace;
     c->lex->file->is_file = 1;
     c->lex->file->dir = __AIWNIOS_StrDup((char *)guest_current_dir(), NULL);
     c->lex->file->port_dir = guest_current_dir;

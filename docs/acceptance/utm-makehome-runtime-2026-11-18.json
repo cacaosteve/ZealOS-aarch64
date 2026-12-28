@@ -1,0 +1,23 @@
+{
+  "date": "2026-11-18",
+  "scope": "Development ARM64 guest on disposable PCI QEMU disks, not the released preview images or physical Raspberry Pi hardware.",
+  "upstream_source_commit": "eee210f4379ba3d00b47507f336a158eefb2c993",
+  "tests": {
+    "make_check_makehome_runtime": "passed: stock MakeHome executes, applies the root localization fallback, creates two terminal tasks, runs a queued Home/Once.ZC, and preserves a Home file across a cold disk-only reboot",
+    "task_exhaustion": "passed: TaskText returns NULL instead of dereferencing a failed input-filter task spawn",
+    "task_job_regression": "passed: source task execution, queues, cooperation, and popup bridge",
+    "graphical_user_startup_and_keyboard": "passed: startup hooks, task cleanup, independent input and history in two user terminals",
+    "graphical_workflow": "passed: graphical source execution, exception recovery, edit/save/compile/run/cold reboot/reopen, and Lattice and Stock Play interactions",
+    "isolated_window_module_probe": "passed: the complete PCI QEMU window-module probe includes ClassRep2, GrDC2SpriteChecks, GrLineCdcChecks, GrSpriteTextChecks, GrSpriteSplineChecks, GrSpriteFloodFillChecks, GrSpriteSymmetryChecks, SpriteScreenDepthChecks, and later graphics and window checks",
+    "graphical_line_rasterization": "passed: GrLineCdcChecks verifies stock fixed-point diagonal, depth, thickness, and brush behavior on the desktop and in the reinitialized window probe",
+    "sprite_representation": "the sprite scanner uses stock packed records; the ARM64 raster bridge still expects aligned records for several shapes. Tests exercise these representations separately, without asserting packed rendering support",
+    "sprite_text_binding": "passed: normal desktop and reset window probe use stock GrLine for text diamond borders; the early fallback and the graphical SpriteText demo also passed",
+    "standalone_screen_depth": "passed three consecutive runs on the normal QEMU desktop, covering overlapping task depth, staged mesh ownership, and restoration",
+    "graphical_bspline_demo": "passed: control points and both curves rendered using the active Slate palette, followed by key exit and terminal recovery"
+  },
+  "changes": [
+    "Guard the stock TaskText filter-spawn result and release its queued job on failure.",
+    "Increase the bounded guest application task and terminal capacities to permit MakeHome startup."
+  ],
+  "limitations": "This focused test is not a complete side-by-side runtime comparison with stock x86 ZealOS and does not establish full compiler-native debug-map support, SMP, or physical Pi behavior."
+}

@@ -17,8 +17,13 @@ check=importlib.util.module_from_spec(spec);spec.loader.exec_module(check)
 sys.path.insert(0,str(ROOT/'scripts'))
 from installer_input import stage, text
 p=argparse.ArgumentParser(description=__doc__)
-p.add_argument('legacy',type=pathlib.Path);p.add_argument('upgraded',type=pathlib.Path);p.add_argument('kernel',type=pathlib.Path);p.add_argument('iso',type=pathlib.Path)
+p.add_argument('legacy', type=pathlib.Path, help='128 MiB fixture built from the kernel under test')
+p.add_argument('expanded', type=pathlib.Path, help='1 GiB fixture expanded from that same image')
+p.add_argument('iso', type=pathlib.Path, help='Installer ISO to test after recovery')
 a=p.parse_args()
+fw_vars = pathlib.Path(os.environ.get('FW_VARS_IN', '/opt/homebrew/share/qemu/edk2-arm-vars.fd'))
+log_dir = ROOT / 'build/redsea-growth-guest'
+log_dir.mkdir(parents=True, exist_ok=True)
 def entry(attr,name,first,size):
  b=bytearray(64);struct.pack_into('<H',b,0,attr);b[2:2+len(name)]=name;struct.pack_into('<QQ',b,40,first,size);return b
 def legacy_seed(path):
@@ -32,15 +37,11 @@ def legacy_seed(path):
    f.seek(lba*512);f.write(data)
 with tempfile.TemporaryDirectory(prefix='growth-power-cut-') as name:
  temp=pathlib.Path(name); disk=temp/'disk.img'; var=temp/'vars.fd'
- for label,source in (('128m',a.legacy),('1g',a.upgraded)):
+ for label,source in (('128m',a.legacy),('1g',a.expanded)):
   subprocess.run(['/bin/cp','-c',str(source.resolve()),str(disk)],check=True)
   if label=='128m':legacy_seed(disk)
-  else:
-   original=temp/'original-kernel.elf'
-   subprocess.run(['mcopy','-i',str(disk)+'@@1048576','::/ZVKERNEL.ELF',str(original)],check=True)
-   subprocess.run(['mcopy','-o','-i',str(disk)+'@@1048576',str(a.kernel.resolve()),'::/ZVKERNEL.ELF'],check=True)
-  shutil.copyfile('/opt/homebrew/share/qemu/edk2-arm-vars.fd',var)
-  log=ROOT/f'build/utm-parity-goal/guest-power-cut-{label}.log'
+  shutil.copyfile(fw_vars,var)
+  log=log_dir/f'guest-power-cut-{label}.log'
   guest=check.Guest(check.build_command(temp,var,disk,None),log)
   try:
    check.boot_to_prompt(guest,f'{label} growth setup')
@@ -65,7 +66,7 @@ with tempfile.TemporaryDirectory(prefix='growth-power-cut-') as name:
    if not hit:raise RuntimeError(f'{label}: missed live journal write; outcome={outcome!r}')
    guest.process.wait(timeout=10);thread.join(timeout=10)
   finally:guest.close()
-  shutil.copyfile('/opt/homebrew/share/qemu/edk2-arm-vars.fd',var)
+  shutil.copyfile(fw_vars,var)
   guest=check.Guest(check.build_command(temp,var,disk,None),log.with_name(log.stem+'-reboot.log'))
   try:
    boot=check.boot_to_prompt(guest,f'{label} after power cut')
@@ -80,11 +81,7 @@ with tempfile.TemporaryDirectory(prefix='growth-power-cut-') as name:
 
   finally:guest.close()
   print(f'PASS {label}: killed guest during journal write; recovery and original files passed',flush=True)
-  # Restore the fingerprinted boot kernel on the upgraded fixture before
-  # testing the installer. The candidate kernel was only for the prior boot.
-  if label=='1g':
-   subprocess.run(['mcopy','-o','-i',str(disk)+'@@1048576',str(original),'::/ZVKERNEL.ELF'],check=True)
-  shutil.copyfile('/opt/homebrew/share/qemu/edk2-arm-vars.fd',var)
+  shutil.copyfile(fw_vars,var)
   guest=check.Guest(check.build_command(temp,var,disk,a.iso.resolve()),log.with_name(log.stem+'-upgrade.log'))
   try:
    check.boot_to_prompt(guest,f'{label} post-recovery installer')
@@ -92,7 +89,7 @@ with tempfile.TemporaryDirectory(prefix='growth-power-cut-') as name:
    stage(guest,5);text(guest.qmp_path,'y');stage(guest,7,timeout=900);text(guest.qmp_path,'y')
    stage(guest,6,timeout=1800);text(guest.qmp_path,'n')
   finally:guest.close()
-  shutil.copyfile('/opt/homebrew/share/qemu/edk2-arm-vars.fd',var)
+  shutil.copyfile(fw_vars,var)
   guest=check.Guest(check.build_command(temp,var,disk,None),log.with_name(log.stem+'-upgrade-reboot.log'))
   try:
    check.boot_to_prompt(guest,f'{label} post-recovery upgrade boot')

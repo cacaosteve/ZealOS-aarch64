@@ -1,6 +1,6 @@
-/* Read-only, bounded RedSea allocation ownership check for the experimental
- * directory-growth path. Unreferenced allocations are tolerated but are not
- * treated as free. No mount or writer calls this checker yet. */
+/* Read-only, bounded RedSea allocation ownership check for the directory
+ * growth path. Unreferenced allocations are tolerated but are not treated as
+ * free. UTM and marked Pi writers run it before starting a transaction. */
 #pragma once
 #include "upgrade_journal.h"
 #define RSG_OWNER_MAX_SECTORS (1u << 22)

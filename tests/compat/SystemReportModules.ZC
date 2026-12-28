@@ -1,0 +1,47 @@
+// The stock memory-report APIs must work after ordinary desktop boot.
+I64 system_report_child_result;
+U0 SystemReportChild(U8 *unused)
+{
+    I64 before = Fs->code_heap->used_u8s;
+    U8 *allocation;
+    if (unused) {}
+    allocation = MAlloc(256, Fs->code_heap);
+    if (!allocation || Fs->code_heap->used_u8s < before + 256 ||
+        TaskMemAlloced < TaskMemUsed)
+        return;
+    Free(allocation);
+    if (Fs->code_heap->used_u8s > before)
+        return;
+    system_report_child_result = 42;
+}
+I64 SystemReportModulesChecks()
+{
+    I64 before = TaskMemUsed, during, after, allocated, code_before;
+    U8 *allocation = MAlloc(256), *code_allocation;
+    CTask *child;
+    if (!allocation)
+        return 1;
+    during = TaskMemUsed;
+    Free(allocation);
+    after = TaskMemUsed;
+    allocated = TaskMemAlloced;
+    if (during < before + 256 || after > during || allocated < after)
+        return 2;
+    code_before = Fs->code_heap->used_u8s;
+    code_allocation = MAlloc(256, Fs->code_heap);
+    if (!code_allocation || Fs->code_heap->used_u8s < code_before + 256 ||
+        Fs->code_heap->alloced_u8s < Fs->code_heap->used_u8s)
+        return 3;
+    Free(code_allocation);
+    if (Fs->code_heap->used_u8s > code_before)
+        return 4;
+    system_report_child_result = 0;
+    child = Spawn(&SystemReportChild);
+    if (!child)
+        return 5;
+    while (TaskValidate(child))
+        Yield;
+    if (system_report_child_result != 42)
+        return 6;
+    return 42;
+}

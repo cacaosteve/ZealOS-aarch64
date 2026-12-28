@@ -1,0 +1,66 @@
+// Stock KDataTypes.ZC circular FIFO semantics through the ARM64 runtime ABI.
+I64 FifoBridgeChecks()
+{
+    CFifoU8 *bytes = FifoU8New(8);
+    CFifoU8 *explicit_bytes = FifoU8New(4, Fs);
+    CFifoI64 *words = FifoI64New(8);
+    U8 byte = 0xA5;
+    I64 word = 0x12345678;
+    I64 i, flags = RFlagsGet, irq_error;
+
+    if (!bytes || !explicit_bytes || !words || FifoU8Count(bytes) ||
+        FifoU8Count(explicit_bytes) || FifoI64Count(words) ||
+        FifoU8Peek(bytes, &byte) || byte != 0xA5 ||
+        FifoU8Remove(bytes, &byte) || byte != 0xA5 ||
+        FifoI64Peek(words, &word) || word != 0x12345678 ||
+        FifoI64Remove(words, &word) || word != 0x12345678)
+        return 1;
+
+    for (i = 1; i <= 7; i++)
+        if (!FifoU8Insert(bytes, i)) return 2;
+    if (FifoU8Insert(bytes, 8) || FifoU8Count(bytes) != 7 ||
+        !FifoU8Peek(bytes, &byte) || byte != 1)
+        return 3;
+    for (i = 1; i <= 3; i++)
+        if (!FifoU8Remove(bytes, &byte) || byte != i) return 4;
+    for (i = 8; i <= 10; i++)
+        if (!FifoU8Insert(bytes, i)) return 5;
+    if (FifoU8Count(bytes) != 7) return 6;
+    for (i = 4; i <= 10; i++)
+        if (!FifoU8Remove(bytes, &byte) || byte != i) return 7;
+    if (FifoU8Remove(bytes, &byte) || FifoU8Count(bytes)) return 8;
+    if (!FifoU8Insert(bytes, 99)) return 9;
+    FifoU8Flush(bytes);
+    if (FifoU8Count(bytes) || FifoU8Remove(bytes, &byte)) return 10;
+
+    for (i = 1; i <= 7; i++)
+        if (!FifoI64Ins(words, i * 1000)) return 11;
+    if (FifoI64Ins(words, 8) || FifoI64Count(words) != 7 ||
+        !FifoI64Peek(words, &word) || word != 1000)
+        return 12;
+    for (i = 1; i <= 3; i++)
+        if (!FifoI64Remove(words, &word) || word != i * 1000)
+            return 13;
+    for (i = 8; i <= 10; i++)
+        if (!FifoI64Ins(words, i * 1000)) return 14;
+    if (FifoI64Count(words) != 7) return 15;
+    for (i = 4; i <= 10; i++)
+        if (!FifoI64Remove(words, &word) || word != i * 1000)
+            return 16;
+    if (FifoI64Remove(words, &word) || FifoI64Count(words)) return 17;
+    if (!FifoI64Ins(words, 99)) return 18;
+    FifoI64Flush(words);
+    if (FifoI64Count(words) || FifoI64Remove(words, &word)) return 19;
+
+    // FIFO critical sections must restore the caller's previous IRQ mask.
+    RFlagsSet(flags & ~(1 << 9));
+    irq_error = !FifoU8Insert(bytes, 42) || !FifoU8Remove(bytes, &byte) ||
+                byte != 42 || (RFlagsGet & (1 << 9));
+    RFlagsSet(flags);
+    if (irq_error || (RFlagsGet & (1 << 9)) != (flags & (1 << 9))) return 20;
+
+    FifoU8Del(bytes);
+    FifoU8Del(explicit_bytes);
+    FifoI64Del(words);
+    return 42;
+}

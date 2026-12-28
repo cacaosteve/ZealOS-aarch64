@@ -1,0 +1,22 @@
+// Stock Sprite3 continues through a zero-terminated stream beyond 4096 records.
+I64 StockLongSpriteStreamChecks()
+{
+    CDC *dc; U8 *s; I32 v; I64 c,n,i,result=42;
+    for (c=0;c<3;c++)
+    {
+        if (c==0) n=4095; else if (c==1) n=4096; else n=8192;
+        dc=DCNew(32,32); s=CAlloc(2*n+10);
+        if (!dc || !s) return 1;
+        MemSet(dc->body,0,dc->width_internal*dc->height);
+        for (i=0;i<n;i++) {s[2*i]=SPT_COLOR; s[2*i+1]=7;}
+        s[2*n]=SPT_PT; v=3; MemCopy(s+2*n+1,&v,4);
+        v=5; MemCopy(s+2*n+5,&v,4);
+        Sprite3(dc,0,0,0,s);
+        Print("STREAM %d %d\n",n,dc->body[5*dc->width_internal+3]);
+        if (dc->body[5*dc->width_internal+3]!=7) result=10+c;
+        Free(s); DCDel(dc);
+        if (result!=42) return result;
+    }
+    return result;
+}
+Print("STREAM RESULT %d\n",StockLongSpriteStreamChecks());

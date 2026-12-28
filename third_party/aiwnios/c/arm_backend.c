@@ -3262,10 +3262,35 @@ static int64_t __OptPassFinal(CCmpCtrl *cctrl, CRPN *rpn, char *bin,
       goto get_glbl_ptr;
     } else {
       assert(!rpn->global_var->dim.next);
-      tmp.mode = MD_PTR;
-      tmp.off = rpn->global_var->data_addr;
       tmp.raw_type = rpn->global_var->var_class->raw_type;
-      code_off = ICMov(cctrl, &rpn->res, &tmp, bin, code_off);
+      if (rpn->global_var->data_addr) {
+        tmp.mode = MD_PTR;
+        tmp.off = rpn->global_var->data_addr;
+        tmp.raw_type = rpn->global_var->var_class->raw_type;
+        code_off = ICMov(cctrl, &rpn->res, &tmp, bin, code_off);
+      } else {
+        /* A same-source `extern` may be defined after a function that reads
+         * it. The parser links the extern's data_addr slot when it reaches
+         * the definition, so carry an indirect address through the slot at
+         * runtime instead of baking the then-null pointer into the function.
+         * Keeping this as an address descriptor also supports assignments to
+         * the extern; the consumer decides whether to load or store. */
+        CICArg slot = {
+            .mode = MD_PTR,
+            .off = (int64_t)&rpn->global_var->data_addr,
+            .raw_type = RT_PTR,
+        };
+        CICArg resolved = {
+            .mode = MD_REG,
+            .reg = AIWNIOS_TMP_IREG_POOP,
+            .raw_type = RT_PTR,
+        };
+        code_off = ICMov(cctrl, &resolved, &slot, bin, code_off);
+        rpn->res.mode = MD_INDIR_REG;
+        rpn->res.reg = resolved.reg;
+        rpn->res.off = 0;
+        rpn->res.raw_type = rpn->global_var->var_class->raw_type;
+      }
     }
     break;
   case IC_NOP:
@@ -3470,6 +3495,25 @@ static int64_t __OptPassFinal(CCmpCtrl *cctrl, CRPN *rpn, char *bin,
     tmp.mode = MD_REG;
     tmp.reg = 0;
     code_off = ICMov(cctrl, &tmp, &next2->res, bin, code_off);
+    if (rpn->code_misc->flags & CMF_JMP_TABLE_SPARSE) {
+      CSparseSwitchEntry *entries = (CSparseSwitchEntry *)rpn->code_misc->jmp_tab;
+      for (int64_t i = 0; i < rpn->code_misc->lo; i++) {
+        code_off = __ICMoveI64(cctrl, 1, entries[i].value, bin, code_off);
+        AIWNIOS_ADD_CODE(ARM_cmpRegX(tmp.reg, 1));
+        AIWNIOS_ADD_CODE(ARM_bcc(ARM_EQ, 0));
+        if (cctrl->code_ctrl->final_pass && bin) {
+          ref = CodeMiscAddRef(entries[i].label, bin + code_off - 4);
+          ref->patch_cond_br = ARM_bcc;
+          ref->user_data1 = ARM_EQ;
+        }
+      }
+      AIWNIOS_ADD_CODE(ARM_b(0));
+      if (cctrl->code_ctrl->final_pass && bin) {
+        ref = CodeMiscAddRef(rpn->code_misc->dft_lab, bin + code_off - 4);
+        ref->patch_uncond_br = ARM_b;
+      }
+      break;
+    }
     code_off = __ICMoveI64(cctrl, 1, rpn->code_misc->lo, bin, code_off);
     code_off = __ICMoveI64(cctrl, 2, rpn->code_misc->hi, bin, code_off);
     AIWNIOS_ADD_CODE(ARM_cmpRegX(tmp.reg, 1));
@@ -3880,6 +3924,12 @@ static int64_t __OptPassFinal(CCmpCtrl *cctrl, CRPN *rpn, char *bin,
       next = rpn->base.next;
       code_off = __OptPassFinal(cctrl, next, bin, code_off);
       code_off = PutICArgIntoReg(cctrl, &next->res, RT_PTR, 1, bin, code_off);
+      code_off = ICMov(cctrl, &rpn->res, &next->res, bin, code_off);
+      break;
+    case IC_I64:
+      /* Stock ZealOS uses address-of on integer bit-index constants, for
+       * example Bt(&flags, &SPf_SEL). Its value is the immediate index. */
+      code_off = __OptPassFinal(cctrl, next, bin, code_off);
       code_off = ICMov(cctrl, &rpn->res, &next->res, bin, code_off);
       break;
     case IC_BASE_PTR:
@@ -5419,6 +5469,8 @@ char *OptPassFinal(CCmpCtrl *cctrl, int64_t *res_sz, char **dbg_info,
         goto fill_in_refs;
         break;
       case CMT_JMP_TAB:
+        if (misc->flags & CMF_JMP_TABLE_SPARSE)
+          break;
         if (code_off % 8)
           code_off += 8 - code_off % 8;
         misc->addr = bin + code_off;

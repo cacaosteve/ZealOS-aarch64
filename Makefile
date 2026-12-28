@@ -78,11 +78,12 @@ KERNEL_OBJS := $(BUILD)/kernel_stub.o $(BUILD)/hc_f64math.o $(BUILD)/vectors.o
 
 # The storage and installer implementations are included directly by the
 # kernel. Rebuild every platform variant when one of those headers changes.
-STORAGE_HEADERS := $(wildcard src/efi_*.h src/redsea_*.h src/upgrade_*.h src/source_upgrade_*.h src/lz4_*.h src/install_layout.h src/pi4_sd_install.h)
+STORAGE_HEADERS := $(wildcard src/efi_*.h src/redsea_*.h src/upgrade_*.h src/source_upgrade_*.h src/lz4_*.h src/install_layout.h src/pi4_sd_install.h src/pi_redsea_growth_journal.h)
 
 QEMU       ?= qemu-system-aarch64
 FW_CODE    ?= /opt/homebrew/share/qemu/edk2-aarch64-code.fd
 FW_VARS_IN ?= /opt/homebrew/share/qemu/edk2-arm-vars.fd
+FW_VARS_TEMPLATE ?= $(shell find /opt/homebrew -name edk2-aarch64-vars.fd -print -quit 2>/dev/null)
 FW_VARS    := $(BUILD)/edk2-vars.fd
 
 ESP_START_SECTOR := 2048
@@ -101,11 +102,14 @@ SRC_SHADOW_END   := $(shell echo $$(($(SRC_SHADOW_LBA) + $(SRC_SHADOW_SECTS) - 1
 ESP_END_SECTOR   := $(shell echo $$(($(RS_LBA_BASE) - 1)))
 ESP_SECTORS      := $(shell echo $$(($(ESP_END_SECTOR) - $(ESP_START_SECTOR) + 1)))
 
-.PHONY: all clean esp iso run run-serial check-serial check-page-tables check-pi4-pcie-fdt check-pi4-pcie-cfg check-pi4-dma check-pi4-xhci-probe check-pi4-xhci-dma check-pi4-platform check-block-device check-window-buttons check-sprite-arrow-symmetry check-doced-popup check-docfile-persistence check-time-format check-timeclock check-compare-chains run-iso run-pci utm pi-sd pi-diag
+.PHONY: all clean esp iso run run-serial check-serial check-page-tables check-pi4-pcie-fdt check-pi4-pcie-cfg check-pi4-dma check-pi4-xhci-probe check-pi4-xhci-dma check-pi4-platform check-block-device check-window-buttons check-sprite-arrow-symmetry check-doced-popup check-docfile-persistence check-time-format check-timeclock check-compare-chains check-mp-discovery check-mp-start run-iso run-pci utm pi-sd pi-diag
 
 all: $(BOOT) $(KERNEL) iso esp
 
 $(BUILD)/kernel_stub.o $(BUILD)/kernel_stub-pi.o $(BUILD)/kernel_stub-pi-desktop.o: $(STORAGE_HEADERS) $(BUILD)/tosutf8lite_zc.h
+
+$(BUILD)/kernel_stub.o $(BUILD)/kernel_stub-pi.o $(BUILD)/kernel_stub-pi-desktop.o: src/zc/config.h
+$(BUILD)/kernel_stub.o $(BUILD)/kernel_stub-pi.o $(BUILD)/kernel_stub-pi-desktop.o: src/memory_map_compat.h
 
 include src/zc/build.mk
 KERNEL_OBJS += $(ZC_OBJS)
@@ -134,6 +138,122 @@ check-timeclock: all
 
 check-compare-chains: all
 	python3 scripts/check-compat.py --pci --quick --probe-source tests/compat/CompareChainChecks.ZC --probe-source-call CompareChainChecks
+
+.PHONY: check-sparse-switch
+check-sparse-switch: check-upstream esp
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/SparseSwitch.ZC --probe-source-call SparseSwitchChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/SwitchExtremes.ZC --probe-source-call SwitchExtremesChecks
+	python3 scripts/check-compat.py --pci --probe-program-catalog --program-catalog-path /System/Utils/ToTXT.ZC
+
+.PHONY: check-system-report-modules
+check-system-report-modules: check-upstream esp
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/SystemReportModules.ZC --probe-source-call SystemReportModulesChecks
+	python3 scripts/check-compat.py --pci --probe-raw-redsea-geometry present
+
+.PHONY: check-touch-startup
+check-touch-startup: check-upstream esp
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/TouchStartup.ZC --probe-source-call TouchStartupChecks --probe-source-cold-call TouchStartupColdChecks
+	python3 scripts/check-touch-reuse.py
+
+.PHONY: check-mapfile-home
+check-mapfile-home: check-upstream esp
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/MapFileLoad.ZC --probe-source-call MapFileLoadChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/MapFileLoad.ZC --probe-source-call MapFileMalformedChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/BibleStartup.ZC --probe-source-call BibleStartupChecks
+	python3 scripts/check-compat.py --pci --probe-program-catalog --program-catalog-path /MakeHome.ZC --program-catalog-path /System/Utils/MakeUtils.ZC
+	python3 -c 'import json; p=json.load(open("build/program-catalog-targeted.json")); assert {x["path"] for x in p["programs"] if x["compiled"]} == {"/MakeHome.ZC", "/System/Utils/MakeUtils.ZC"}'
+
+.PHONY: check-makehome-runtime
+check-makehome-runtime: check-upstream esp
+	python3 scripts/check-arm64-source.py
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/MakeHomeCapacity.ZC --probe-source-call MakeHomeCapacityChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/MakeHomeExecution.ZC --probe-source-call MakeHomeExecutionChecks --probe-source-cold-call MakeHomeColdChecks
+
+.PHONY: check-window-dependencies
+check-window-dependencies: check-upstream esp
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source-kernel --probe-source-module disk:/System/Externs.ZC --probe-source-module disk:/System/Debug.ZC --probe-source tests/compat/LastClass.ZC --probe-source-call LastClassChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source-kernel --probe-source tests/compat/GrLineDefaults.ZC --probe-source-call GrLineDefaultsChecks
+
+.PHONY: check-sprite-packed
+check-sprite-packed: check-upstream esp
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpriteLargeBitmap.ZC --probe-source-call GrSpriteLargeBitmapChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpriteLargeBitmap.ZC --probe-source-call GrSpriteLargeBitmapTransformChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpriteLargeBitmap.ZC --probe-source-call GrSpriteWideBitmapChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpritePacked.ZC --probe-source-call GrSpritePackedChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpritePacked.ZC --probe-source-call GrSpritePackedRecordsChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpritePacked.ZC --probe-source-call GrSpriteOneElementChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpritePacked.ZC --probe-source-call GrSpriteShiftMeshTransformChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpritePacked.ZC --probe-source-call GrSpriteSplineDepthTransformChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpritePacked.ZC --probe-source-call GrSpriteClippedLineChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpritePacked.ZC --probe-source-call GrSpriteNegativeCircleChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpritePacked.ZC --probe-source-call GrSpriteClippedWideRectChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpritePacked.ZC --probe-source-call GrSpriteScreenClipBoundsChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpritePacked.ZC --probe-source-call GrSpriteSplineProjectiveZWorkChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockPackedReference.ZC --probe-source-call StockPackedTest
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockPackedRasterCompare.ZC --probe-source-call StockPackedComparisonChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockPackedRasterCompare.ZC --probe-source-call StockPackedGeometryChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockPackedGeometryExtra.ZC --probe-source-call StockPackedGeometryExtraChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockPackedAdvancedCompare.ZC --probe-source-call AdvancedThickCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockPackedAdvancedCompare.ZC --probe-source-call AdvancedThickWideCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockPackedAdvancedCompare.ZC --probe-source-call AdvancedDepthCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockPackedAdvancedCompare.ZC --probe-source-call AdvancedDepthNearCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockPackedAdvancedCompare.ZC --probe-source-call AdvancedDepthXorCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockPackedAdvancedCompare.ZC --probe-source-call AdvancedCircleCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockPackedAdvancedCompare.ZC --probe-source-call AdvancedCircleXorCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDepthLineCircleCompare.ZC --probe-source-call DepthThickFarCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDepthLineCircleCompare.ZC --probe-source-call DepthThickNearCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDepthLineCircleCompare.ZC --probe-source-call DepthThickXorCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDepthLineCircleCompare.ZC --probe-source-call DepthThickTransformCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDepthLineCircleCompare.ZC --probe-source-call DepthThickGradientCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDepthLineCircleCompare.ZC --probe-source-call DepthThickPointCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDepthLineCircleCompare.ZC --probe-source-call DepthThickSymmetryCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDepthLineCircleCompare.ZC --probe-source-call DepthThickOnTopCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDepthLineCircleCompare.ZC --probe-source-call DepthThickOnTopExtentsCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDepthLineCircleCompare.ZC --probe-source-call RotatedCircleCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDepthLineCircleCompare.ZC --probe-source-call RotatedCircleXorCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDepthLineCircleCompare.ZC --probe-source-call ShearedCircleCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDepthLineCircleCompare.ZC --probe-source-call ShearedCircleXorCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockAffineCircleExtra.ZC --probe-source-call StockAffineCircleExtraChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockAffineCircleExtra.ZC --probe-source-call RotatedCircleScreenCheck
+
+.PHONY: check-sprite-text
+check-sprite-text: check-upstream esp
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpriteText.ZC --probe-source-call GrSpriteTextChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/GrSpriteText.ZC --probe-source-call GrSpriteTextFallbackChecks
+
+.PHONY: check-circle-modes
+check-circle-modes: check-upstream esp
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleModesCompare.ZC --probe-source-call StockCircleModesSharedChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleModesCompare.ZC --probe-source-call CircleCustomTranslateCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleModesCompare.ZC --probe-source-call CircleCustomShearCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleModesCompare.ZC --probe-source-call CircleCustomDepthCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleModesCompare.ZC --probe-source-call CircleCustomFlagCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleModesCompare.ZC --probe-source-call CircleCustomNonAffineCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleModesCompare.ZC --probe-source-call CircleCustomNonAffineDepthCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleModesCompare.ZC --probe-source-call CircleDefaultProjectiveCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDefaultTransformRows.ZC --probe-source-call StockDefaultTransformRowsChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockDefaultTransformRows.ZC --probe-source-call ProjectiveContextIsolationChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleModesCompare.ZC --probe-source-call CircleThickThreeCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleModesCompare.ZC --probe-source-call CircleThickFiveCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleModesCompare.ZC --probe-source-call CircleThickDepthCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleModesCompare.ZC --probe-source-call CircleThickCollisionCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleModesCompare.ZC --probe-source-call CircleLargePenStreamCheck
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleModesCompare.ZC --probe-source-call CircleLargePenGeometry
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockOversizedCircle.ZC --probe-source-call StockOversizedCircleStockChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockOversizedCircle.ZC --probe-source-call OversizedCircleStreamChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockLongSpriteStream.ZC --probe-source-call StockLongSpriteStreamChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockLongPolypt.ZC --probe-source-call StockLongPolyptChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockSpriteBudgetHandoff.ZC --probe-source-call StockSpriteBudgetHandoffChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockThickRecord.ZC --probe-source-call StockThickRecordChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockThickRecord.ZC --probe-source-call StockThickRecordScaleChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockThickRecord.ZC --probe-source-call StockNonpositiveThickRecordChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockVeryLargePen.ZC --probe-source-call VeryLargePenChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockVeryLargePen.ZC --probe-source-call VeryLargePenYieldChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockVeryLargePen.ZC --probe-source-call VeryLargePenClipChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockVeryLargePen.ZC --probe-source-call VeryLargePenMeasureChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockVeryLargePen.ZC --probe-source-call VeryLargePenOnTopChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleBrushCompare.ZC --probe-source-call StockCircleBrushChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockCircleBrushCompare.ZC --probe-source-call CircleTransformedBrushDepthCheck
 
 $(BUILD):
 	mkdir -p $@
@@ -490,6 +610,7 @@ PI_IMAGE ?= $(BUILD)/zealos-pi4b.img
 PI_IMAGE_SIZE_MIB ?= 8192
 .PHONY: pi-image
 pi-image: pi-desktop-sd
+	@test -n "$(strip $(PI_FIRMWARE_ROOT))" || { echo 'Set PI_FIRMWARE_ROOT to a copied pftf/RPi4 boot-volume directory.'; exit 2; }
 	python3 scripts/build-pi-image.py --firmware-root "$(PI_FIRMWARE_ROOT)" --payload "$(BUILD)/pi-desktop-esp" --output "$(PI_IMAGE)" --size-mib "$(PI_IMAGE_SIZE_MIB)"
 
 check-pi-desktop-image: pi-desktop-sd
@@ -497,6 +618,7 @@ check-pi-desktop-image: pi-desktop-sd
 PI_USB_IMAGE ?= $(BUILD)/zealos-pi4b-usb.img
 .PHONY: pi-usb-image
 pi-usb-image: pi-desktop-sd
+	@test -n "$(strip $(PI_FIRMWARE_ROOT))" || { echo 'Set PI_FIRMWARE_ROOT to a copied pftf/RPi4 boot-volume directory.'; exit 2; }
 	python3 scripts/build-pi-image.py --usb-installer --firmware-root "$(PI_FIRMWARE_ROOT)" --payload "$(BUILD)/pi-desktop-esp" --output "$(PI_USB_IMAGE)" --size-mib 513 --force
 
 # UEFI CD image (Limine-recommended aarch64 path)
@@ -608,6 +730,11 @@ run-serial: iso $(FW_VARS) $(RS_IMG)
 check-page-tables: | $(BUILD)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Wno-unused-function tests/mmio_map_test.c -o $(BUILD)/mmio-map-test
 	$(BUILD)/mmio-map-test
+
+.PHONY: check-memory-map-compat
+check-memory-map-compat: | $(BUILD)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/memory_map_compat_test.c -o $(BUILD)/memory-map-compat-test
+	$(BUILD)/memory-map-compat-test
 
 check-pi4-pcie-fdt: | $(BUILD)
 	$(HOST_CC) -std=c11 -Wall -Wextra -fsanitize=address,undefined tests/pi4_pcie_fdt_test.c -o $(BUILD)/pi4-pcie-fdt-test
@@ -779,10 +906,108 @@ check-docfile-persistence: esp
 check-task-settings: check-upstream esp
 	python3 scripts/check-compat.py --pci --probe-task-settings
 
+# Stock Kernel/KDataTypes FIFO constructors and ring operations on ARM64.
+.PHONY: check-fifo-runtime
+check-fifo-runtime: check-upstream esp
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/FifoBridge.ZC --probe-source-call FifoBridgeChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockGodCompile.ZC
+
 # Source-directory contexts used by upstream DocFile / DocLink applications.
 .PHONY: check-source-context
 check-source-context: check-upstream esp
 	python3 scripts/check-compat.py --pci --probe-source-context
+
+# Pinned modules that compile only after stock load-order dependencies exist.
+.PHONY: check-stock-module-context
+check-stock-module-context: check-upstream esp check-stock-storage-context check-stock-devinfo-context check-stock-graphics-context check-stock-doldoc-context check-stock-x86-backend-context check-stock-startos-context check-stock-home-context
+	FW_VARS_IN=build/edk2-vars.fd ZEAL_COMPAT_LOG_PATH=build/check-extern-data-late-bind.log python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/ExternDataLateBind.ZC --probe-source-call ExternDataLateBindChecks
+	FW_VARS_IN=build/edk2-vars.fd ZEAL_COMPAT_LOG_PATH=build/check-stock-rbp-get-numeric-intrinsic.log python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockRbpGetNumericIntrinsic.ZC --probe-source-call StockRbpGetNumericIntrinsicChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/LeadingCommaStatement.ZC --probe-source-call LeadingCommaStatementChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockMemoryMap.ZC --probe-source-call StockMemoryMapChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockMergeCompile.ZC --probe-source-call StockMergeCompileChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockConversionScriptCompile.ZC --probe-source-call StockConversionScriptCompileChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockSpriteSideBarCompile.ZC --probe-source-call StockSpriteSideBarCompileChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockGodCompile.ZC
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockGodDocCompile.ZC
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/HashEntrySizeBridge.ZC --probe-source-call HashEntrySizeBridgeChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/StockPciRead.ZC --probe-source-call StockPciReadChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/LexPushRestore.ZC --probe-source-call LexPushRestoreChecks
+	python3 scripts/check-compat.py --pci --quick --probe-module /System/DolDoc/DocRecalc.ZC
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/LexFirstRemove.ZC --probe-source-call LexFirstRemoveChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source-exefile --probe-source tests/compat/StockConversionChecks.ZC --probe-source-call StockConversionChecks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source-exefile --probe-source tests/compat/StockVec3Checks.ZC --probe-source-call StockVec3Checks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source-exefile --probe-source tests/compat/StockVec4Checks.ZC --probe-source-call StockVec4Checks
+	python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source-exefile --probe-source tests/compat/StockMat4Checks.ZC --probe-source-call StockMat4Checks
+
+# MakeHome loads the boot helpers and MakeUtils before its user wrappers.
+.PHONY: check-stock-home-context
+check-stock-home-context: check-upstream esp
+	FW_VARS_IN=build/edk2-vars.fd python3 scripts/check-compat.py --pci --probe-demo-system-context --demo-system-module /System/Boot/MakeBoot.ZC --demo-system-module /System/Utils/Find.ZC --demo-system-path /HomeWrappers.ZC --demo-system-path /HomeKeyPlugIns.ZC
+	python3 -c 'import json; report=json.load(open("build/source-context-catalog-modules-targeted.json")); assert report["total"] == report["compiled"] == 2, report["sources"]'
+
+# Verify the stock block-device mount module with its parent DiskPart loaded.
+.PHONY: check-stock-storage-context
+check-stock-storage-context: check-upstream esp
+	FW_VARS_IN=build/edk2-vars.fd python3 scripts/check-compat.py --pci --probe-demo-system-context --demo-system-module /System/BlkDev/DiskPart.ZC --demo-system-path /System/BlkDev/Mount.ZC
+
+# Verify the stock DevInfo module after its MakeSystem PCI lookup dependency.
+.PHONY: check-stock-devinfo-context
+check-stock-devinfo-context: check-upstream esp
+	FW_VARS_IN=build/edk2-vars.fd python3 scripts/check-compat.py --pci --probe-demo-system-context --demo-system-module /System/Externs.ZC --demo-system-module /System/PCILookUpSingle.ZC --demo-system-path /System/DevInfo.ZC
+
+# Pinned MakeGr dependency prefix needed before GrSpritePlot references
+# GrTextBox3. Keep this in stock include order for a meaningful context test.
+STOCK_GR_CONTEXT_MODULES := \
+	/Kernel/KernelC.HH \
+	/Kernel/KMathB.ZC \
+	/System/Externs.ZC \
+	/System/Math/MathODE.ZC \
+	/System/Gr/GrInitA.ZC \
+	/System/Gr/Gr.HH \
+	/System/Gr/GrExterns.ZC \
+	/System/Gr/GrGlobals.ZC \
+	/System/Gr/GrTextBase.ZC \
+	/System/Gr/GrPalette.ZC \
+	/System/Gr/GrDC.ZC \
+	/System/Gr/GrInitB.ZC \
+	/System/Gr/GrMath.ZC \
+	/System/Gr/GrBitMap.ZC \
+	/System/Gr/GrPrimatives.ZC \
+	/System/Gr/GrComposites.ZC \
+	/System/Gr/SpriteNew.ZC
+.PHONY: check-stock-graphics-context
+check-stock-graphics-context: check-upstream esp
+	FW_VARS_IN=build/edk2-vars.fd python3 scripts/check-compat.py --pci --probe-demo-system-context $(foreach module,$(STOCK_GR_CONTEXT_MODULES),--demo-system-module $(module)) --demo-system-path /System/Gr/GrSpritePlot.ZC --demo-system-path /System/Gr/SpriteCode.ZC --demo-system-path /System/Gr/SpriteSideBar.ZC
+
+# Embedded quoted DolDoc links and top-level $TR/$ID records are accepted
+# by the compiler lexer without changing the preserved string contents.
+.PHONY: check-doldoc-lexer
+check-doldoc-lexer: check-upstream esp
+	FW_VARS_IN=build/edk2-vars.fd ZEAL_COMPAT_LOG_PATH=build/check-doldoc-quoted-string.log python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source tests/compat/DolDocQuotedLinkString.ZC --probe-source-call DolDocQuotedLinkStringChecks
+
+# DocCodeTools consumes keyword IDs defined by CompilerA.HH in StartOS order.
+.PHONY: check-stock-doldoc-context
+check-stock-doldoc-context: check-upstream esp
+	FW_VARS_IN=build/edk2-vars.fd python3 scripts/check-compat.py --pci --probe-demo-system-context --demo-system-module /Compiler/CompilerA.HH --demo-system-path /System/DolDoc/DocCodeTools.ZC --demo-system-path /System/DolDoc/MakeDoc.ZC
+
+# Classify isolated x86 backend source diagnostics using the pinned compiler
+# declaration/optimizer context up through BackLib. BackFA contains x86 asm
+# templates that cannot be loaded by the ARM64 guest, so BackB remains an
+# expected incomplete-context result instead of being called a compiler bug.
+.PHONY: check-stock-x86-backend-context
+check-stock-x86-backend-context: check-upstream esp
+	FW_VARS_IN=build/edk2-vars.fd python3 scripts/check-compat.py --pci --probe-demo-system-context --demo-system-module /Compiler/CompilerA.HH --demo-system-module /Compiler/CompilerB.HH --demo-system-module /Compiler/CExterns.ZC --demo-system-module /Compiler/CInit.ZC --demo-system-module /Compiler/CExcept.ZC --demo-system-module /Compiler/ParseLib.ZC --demo-system-module /Compiler/OptLib.ZC --demo-system-module /Compiler/BackLib.ZC --demo-system-path /Compiler/BackA.ZC --demo-system-path /Compiler/BackB.ZC --demo-system-path /Compiler/BackC.ZC
+
+.PHONY: check-stock-startup-headers
+check-stock-startup-headers: check-upstream esp
+	FW_VARS_IN=build/edk2-vars.fd ZEAL_COMPAT_LOG_PATH=build/check-stock-startup-headers.log python3 scripts/check-compat.py --pci --quick --probe-source-fast --probe-source-reset --probe-source tests/compat/StockStartupHeaders.ZC --probe-source-call StockStartupHeaderOrderChecks
+
+# Compile the exact pinned StartOS source in the already booted ZealC namespace.
+# This is stronger than the reset-context generic module probe, but remains a
+# CCF_JUST_LOAD check and does not execute the startup continuation.
+.PHONY: check-stock-startos-context
+check-stock-startos-context: check-upstream esp
+	FW_VARS_IN=build/edk2-vars.fd ZEAL_COMPAT_LOG_PATH=build/check-startos-boot-context.log python3 scripts/check-compat.py --pci --probe-demo-system-context --demo-system-path /StartOS.ZC
 
 # Execute source files through the upstream CMain wrapper and native compiler.
 .PHONY: check-source-execute
@@ -893,6 +1118,15 @@ check-demo-loadtest: check-upstream esp
 	python3 scripts/check-arm64-source.py
 	QEMU_VIRT='-machine virt,accel=hvf,gic-version=3 -cpu host -smp 1 -m 1024 -device ramfb -device virtio-keyboard-device -device virtio-tablet-device -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on' python3 scripts/check-compat.py --pci --quick --probe-demo-loadtest
 
+.PHONY: check-mp-discovery
+check-mp-discovery: check-upstream esp
+	ZEAL_COMPAT_LOG_PATH=$(BUILD)/check-mp-discovery-1cpu.log QEMU_VIRT='-machine virt,accel=hvf,gic-version=3 -cpu host -smp 1 -m 1024 -device ramfb -device virtio-keyboard-device -device virtio-tablet-device -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on' python3 scripts/check-compat.py --pci --quick --probe-mp-discovery --expected-mp-count 1
+	ZEAL_COMPAT_LOG_PATH=$(BUILD)/check-mp-discovery-4cpu.log QEMU_VIRT='-machine virt,accel=hvf,gic-version=3 -cpu host -smp 4 -m 1024 -device ramfb -device virtio-keyboard-device -device virtio-tablet-device -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on' python3 scripts/check-compat.py --pci --quick --probe-mp-discovery --expected-mp-count 4
+
+.PHONY: check-mp-start
+check-mp-start: check-upstream esp
+	ZEAL_COMPAT_LOG_PATH=$(BUILD)/check-mp-start-pci.log QEMU_VIRT='-machine virt,accel=hvf,gic-version=3 -cpu host -smp 4 -m 1024 -device ramfb -device virtio-keyboard-device -device virtio-tablet-device -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on' python3 scripts/check-compat.py --pci --quick --probe-mp-start --expected-mp-count 4
+
 .PHONY: check-demo-lock
 check-demo-lock: check-upstream esp
 	python3 scripts/check-arm64-source.py
@@ -941,14 +1175,23 @@ check-redsea-growth-transaction: | $(BUILD)
 	$(HOST_CC) -std=c11 -O1 -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined tests/redsea_growth_shared_journal_test.c -o $(BUILD)/redsea-growth-shared-journal-test
 	$(BUILD)/redsea-growth-shared-journal-test
 
+.PHONY: redsea-growth-fixtures
+redsea-growth-fixtures: esp scripts/create-redsea-growth-image.py | $(BUILD)
+	python3 scripts/create-redsea-growth-image.py $(DISK_IMG) $(BUILD)/redsea-growth-installed-1g.img
+
 .PHONY: check-redsea-growth-utm-admission
-check-redsea-growth-utm-admission: | $(BUILD)
+check-redsea-growth-utm-admission: redsea-growth-fixtures
 	$(HOST_CC) -std=c11 -O1 -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined tests/redsea_growth_utm_coordination_test.c -o $(BUILD)/redsea-growth-utm-admission-test
-	$(BUILD)/redsea-growth-utm-admission-test $(BUILD)/utm-parity-goal/disk-final.img
-	$(BUILD)/redsea-growth-utm-admission-test $(BUILD)/utm-parity-goal/installed-final.img
-	$(BUILD)/redsea-growth-utm-admission-test $(BUILD)/utm-parity-goal/utm-repeat-before-third-upgrade.img
+	$(BUILD)/redsea-growth-utm-admission-test $(DISK_IMG)
+	$(BUILD)/redsea-growth-utm-admission-test $(BUILD)/redsea-growth-installed-1g.img
 
 .PHONY: check-redsea-growth-images
-check-redsea-growth-images: | $(BUILD)
+check-redsea-growth-images: redsea-growth-fixtures
 	$(HOST_CC) -std=c11 -O1 -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined tests/redsea_growth_real_image_test.c -o $(BUILD)/redsea-growth-real-image-test
-	python3 scripts/check-redsea-growth-images.py $(BUILD)/utm-parity-goal/disk-final.img $(BUILD)/utm-parity-goal/utm-repeat-before-third-upgrade.img --binary $(BUILD)/redsea-growth-real-image-test
+	python3 scripts/check-redsea-growth-images.py $(DISK_IMG) $(BUILD)/redsea-growth-installed-1g.img --binary $(BUILD)/redsea-growth-real-image-test
+
+.PHONY: check-redsea-growth-guest-root
+check-redsea-growth-guest-root: redsea-growth-fixtures
+	FW_CODE=$(FW_CODE) FW_VARS_TEMPLATE=$(FW_VARS_TEMPLATE) \
+		python3 scripts/check-redsea-growth-guest-root.py $(DISK_IMG) \
+		$(BUILD)/redsea-growth-installed-1g.img

@@ -32,7 +32,7 @@ U0 SpawnEmpty(U8 *data)
 
 I64 SpawnBridgeChecks()
 {
-    CTask *a, *b, *root = Fs, *slots[8];
+    CTask *a, *b, *root = Fs, *slots[12];
     I64 last_num, root_used_before;
     I64 i;
     U8 *root_buf;
@@ -66,17 +66,17 @@ I64 SpawnBridgeChecks()
     Free(root_buf);
     if (root->data_heap->used_u8s != root_used_before)
         return 9;
-    // Completed slots can be reused; eight live child slots fit after the
-    // persistent desktop services, and the ninth spawn is rejected.
+    // Completed slots can be reused; twelve live children fit after the
+    // persistent desktop services, and the next spawn is rejected.
     slots[0] = Spawn(&SpawnEmpty);
     if (!slots[0] || slots[0]->task_num <= last_num)
         return 10;
-    for (i = 1; i < 8; i++)
+    for (i = 1; i < 12; i++)
         if (!(slots[i] = Spawn(&SpawnEmpty)))
             return 10;
     if (Spawn(&SpawnEmpty))
         return 10;
-    if (ZcTaskRun != 8 || spawn_count != 12)
+    if (ZcTaskRun != 12 || spawn_count != 16)
         return 11;
     return 42;
 }

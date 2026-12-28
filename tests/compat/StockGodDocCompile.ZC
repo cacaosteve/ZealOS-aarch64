@@ -1,0 +1,11 @@
+#include "/Kernel/KernelC.HH"
+#include "/System/Gr/Gr.HH"
+#include "/System/Sound"
+#include "/System/God/GodExterns"
+#define ST_BIBLE_LINES 100110
+
+/* MakeSystem enables document-level source parsing before its later includes.
+ * Keep the God source fixture otherwise identical to StockGodCompile so this
+ * exercises that one compiler-context difference. */
+LBts(&sys_run_level, RLf_DOC);
+#include "/System/God/MakeGod"

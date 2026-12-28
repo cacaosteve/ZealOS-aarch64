@@ -32,7 +32,8 @@ static int pi4_install_write_verified(uint64_t lba, const uint8_t block[512]) {
 static int pi4_sd_install_fits(uint64_t length) {
     uint64_t sectors = g_zbd.redsea_sectors;
     uint64_t bitmap = (sectors + 4095u) / 4096u;
-    return zbd_ready() && g_zbd.lba_offset && !g_zbd.redsea_lba &&
+    return zbd_ready() && zbd_reserve_pi_growth_journal(&g_zbd) &&
+           g_zbd.lba_offset && !g_zbd.redsea_lba &&
            g_zbd.flush_supported && length && length <= PI4_INSTALL_ARCHIVE_MAX &&
            bitmap + 12u + (length + 511u) / 512u <= sectors;
 }
@@ -41,14 +42,20 @@ static int pi4_sd_install(const uint8_t *archive, uint64_t length, uint64_t id) 
     uint8_t block[512];
     static const uint8_t zero[512];
     const uint16_t dir = 0x410u, file = 0x420u;
-    uint64_t sectors = g_zbd.redsea_sectors;
-    uint64_t bitmap = (sectors + 4095u) / 4096u;
-    uint64_t root = bitmap + 1, home = root + 1, tmp = home + 8, first = tmp + 1;
-    uint64_t end = first + (length + 511u) / 512u;
+    uint64_t sectors, bitmap, root, home, tmp, first, end;
 
-    if (!archive || !pi4_sd_install_fits(length) ||
-        !pi4_install_write_verified(0, zero) || !zbd_flush())
+    if (!archive || !pi4_sd_install_fits(length))
         return 0;
+    sectors = g_zbd.redsea_sectors;
+    bitmap = (sectors + 4095u) / 4096u;
+    root = bitmap + 1; home = root + 1; tmp = home + 8; first = tmp + 1;
+    end = first + (length + 511u) / 512u;
+    if (!pi4_install_write_verified(0, zero) || !zbd_flush())
+        return 0;
+
+    for (uint64_t lba = g_zbd.growth_journal_lba;
+         lba < g_zbd.growth_journal_lba + g_zbd.growth_journal_sectors; lba++)
+        if (!pi4_install_write_verified(lba, zero)) return 0;
 
     for (uint64_t lba = 1; lba <= bitmap; lba++) {
         uint64_t base_bit = (lba - 1) * 4096u;
@@ -60,6 +67,12 @@ static int pi4_sd_install(const uint8_t *archive, uint64_t length, uint64_t id) 
         }
         if (!pi4_install_write_verified(lba, block)) return 0;
     }
+
+    zbd_pi_growth_marker(block, g_zbd.lba_offset, g_zbd.sectors,
+                         sectors, id ? id : 1);
+    if (!pi4_install_write_verified(g_zbd.growth_journal_lba +
+                                    g_zbd.growth_journal_sectors, block))
+        return 0;
 
     for (unsigned i = 0; i < sizeof(block); i++) block[i] = 0;
     pi4_install_dirent(block, ".", dir, root, 512);

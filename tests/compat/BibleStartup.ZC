@@ -1,0 +1,20 @@
+// Use a disposable source-volume fixture at the first stock book line.
+I64 BibleStartupChecks()
+{
+    U8 *text = MAlloc(320), *verse;
+    I64 result = 42;
+    if (!text || DefineCount("ST_BIBLE_BOOKS") != 66)
+        return 1;
+    MemSet(text, '\n', 296);
+    StrCopy(text + 296, "1:1 sample\n");
+    if (FileWrite("/Misc/Bible.TXT", text, 307) != 307)
+        result = 2;
+    Free(text);
+    if (result != 42)
+        return result;
+    verse = BibleLine2Verse(297, ',');
+    if (!verse || StrCompare(verse, "Genesis,1:1"))
+        result = 3;
+    Free(verse);
+    return result;
+}

@@ -1,0 +1,11 @@
+/* Stock ZealOS permits a comma at the start of an expression statement.
+ * DevInfo.ZC uses this form before advancing its PCI device list. */
+I64 LeadingCommaStatementChecks()
+{
+  I64 value = 0;
+  ,
+  value = 42;
+  if (value != 42)
+    return 0;
+  return 42;
+}

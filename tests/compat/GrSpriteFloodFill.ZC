@@ -59,7 +59,7 @@ I64 GrSpriteFloodFillChecks()
 	x = 300; y = 200;
 	MemCopy(records + 16, &x, sizeof(I32));
 	MemCopy(records + 20, &y, sizeof(I32));
-	Sprite3(&dc, 0, 0, 0, records);
+	Sprite3Aligned(&dc, 0, 0, 0, records);
 	if (ZcFbTextPixel(200, 200) != ZcFbGraphColor(12))
 	{
 		Free(records);

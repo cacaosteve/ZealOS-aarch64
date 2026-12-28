@@ -59,6 +59,15 @@ static volatile struct limine_date_at_boot_request date_request = {
     .revision = 0,
 };
 
+/* Ask Limine to discover and park secondary CPUs. The kernel does not yet
+ * release APs into its scheduler; this response is groundwork for that path. */
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_mp_request mp_request = {
+    .id = LIMINE_MP_REQUEST_ID,
+    .revision = 0,
+    .flags = 0,
+};
+
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_executable_cmdline_request cmdline_request = {
     .id = LIMINE_EXECUTABLE_CMDLINE_REQUEST_ID,
@@ -647,6 +656,16 @@ void kmain(void) {
         uart_puts(uart, "\n");
     }
 
+    if (mp_request.response) {
+        uart_puts(uart, "limine: mp cpu_count=");
+        uart_put_u64_hex(uart, mp_request.response->cpu_count);
+        uart_puts(uart, " bsp_mpidr=");
+        uart_put_u64_hex(uart, mp_request.response->bsp_mpidr);
+        uart_puts(uart, "\n");
+    } else {
+        uart_puts(uart, "limine: mp response unavailable\n");
+    }
+
     for (size_t i = 0; i < sizeof(g_handoff); i++) {
         ((volatile uint8_t *)&g_handoff)[i] = 0;
     }
@@ -654,13 +673,19 @@ void kmain(void) {
     g_handoff.magic0 = ZEAL_HANDOFF_MAGIC_0;
     g_handoff.magic1 = ZEAL_HANDOFF_MAGIC_1;
     g_handoff.size = (uint32_t)sizeof(g_handoff);
-    g_handoff.revision = 11;
+    g_handoff.revision = 12;
+    g_handoff.mp_response_virt = mp_request.response ?
+        (uint64_t)(uintptr_t)mp_request.response : 0;
     g_handoff.boot_timestamp = date_request.response ? date_request.response->timestamp : -1;
     __asm__ volatile("mrs %0, cntpct_el0" : "=r"(g_handoff.boot_counter));
     g_handoff.bootloader_id = ZEAL_BL_LIMINE;
     g_handoff.flags = is_pi ? ZEAL_FLAG_PLAT_PI4 : 0;
     if (cmdline_has("zeal.diagnostics=1"))
         g_handoff.flags |= ZEAL_FLAG_DIAGNOSTICS;
+    if (cmdline_has("zeal.mp_probe=1"))
+        g_handoff.flags |= ZEAL_FLAG_MP_PROBE;
+    if (cmdline_has("zeal.stock_startos_probe=1"))
+        g_handoff.flags |= ZEAL_FLAG_STOCK_STARTOS_PROBE;
     g_handoff.hhdm_offset = hhdm;
     g_handoff.uart_phys = uart_phys;
     g_handoff.boot_el = current_el();

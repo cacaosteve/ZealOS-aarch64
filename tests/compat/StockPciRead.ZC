@@ -1,0 +1,21 @@
+I64 StockPciReadChecks()
+{
+    I64 device;
+    U16 vendor;
+
+    if (sys_pci_buses != 1)
+        return 1;
+    for (device = 0; device < 32; device++)
+    {
+        vendor = PCIReadU16(0, device, 0, PCIR_VENDOR_ID);
+        if (vendor != 0xFFFF)
+        {
+            if (PCIReadU32(0, device, 0, PCIR_VENDOR_ID) == 0xFFFFFFFF)
+                return 2;
+            if (PCIReadU8(0, device, 0, PCIR_VENDOR_ID) != (vendor & 0xFF))
+                return 3;
+            return 42;
+        }
+    }
+    return 4;
+}
