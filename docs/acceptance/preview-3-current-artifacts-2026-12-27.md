@@ -358,3 +358,19 @@ uncommitted changes. To resume release preparation, review the intended
 source and documentation changes, build from the reviewed revision, and
 complete interactive UTM and physical Pi 4B acceptance using the
 [release checklist](../releases/arm64-preview-3-draft.md#hardware-acceptance-checklist).
+
+## Preview 3 interactive UTM acceptance — 2026-12-28
+
+The user installed the ISO built from `7b66f8c` on a disposable 1 GiB
+VirtIO disk in UTM on Apple Silicon. The VM booted from the installed disk
+after the ISO was ejected, and the user confirmed that `Hello.TXT` retained
+its saved text after a reboot.
+
+The initial SCSI CD setup fell back to the UEFI shell. Switching the ISO to
+a USB CD reached the installer. Reattaching the same ISO as a USB CD later
+reached the Upgrade prompt on the existing 1024 MiB installation. The user
+reported that the upgrade check was good. This records one interactive
+upgrade cycle.
+
+ISO SHA-256
+`b40bc42d0ef1e9d6e86648b54044e3e6eaa9b79cbea4bde504f28146c48a62af`.

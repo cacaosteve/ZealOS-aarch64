@@ -1,7 +1,7 @@
 # ZealOS ARM64 Preview 3 — release notes draft
 
-> Draft only. The images described in the local artifact record are built
-> from a dirty development worktree and are not published release assets.
+> Draft only. The current test images were built from commit `7b66f8c`.
+> Preview 3 release assets have yet to be published.
 
 ## Highlights
 
@@ -58,9 +58,10 @@
   diagnostics, and two guided upgrades on each disposable 128 MiB and 1 GiB
   disk. The current timer ISO passed ISO integration and a 128 MiB SCSI
   install with cold-boot editor persistence and VirtIO audio. The PCI
-  repeat finished via a separate MathODE rerun. Interactive UTM and
-  physical Pi acceptance of the current candidate and review of the release
-  commit remain outstanding. See the
+  repeat finished via a separate MathODE rerun. The committed candidate
+  passed interactive UTM installation, save persistence after reboot, and
+  one upgrade on a disposable 1 GiB VirtIO disk. Physical Pi 4B acceptance
+  remains pending. See the
   [current artifact report](../acceptance/preview-3-current-artifacts-2026-12-27.md#preview-3-development-checkpoint).
 
 ## Downloads and checksums
